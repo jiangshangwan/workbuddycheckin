@@ -3,8 +3,15 @@ package com.wbcheckin.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.UnderlineSpan
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,9 +70,6 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_settings -> {
                     startActivity(Intent(this, SettingsActivity::class.java)); true
                 }
-                R.id.action_about -> {
-                    startActivity(Intent(this, AboutActivity::class.java)); true
-                }
                 else -> false
             }
         }
@@ -84,6 +88,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.fabAdd.setOnClickListener { openEdit(null) }
 
+        setupAuthorBlock()
         requestNotifPermissionIfNeeded()
         refresh()
     }
@@ -139,6 +144,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 左下角作者信息：作者：/微博/酷安/GitHub，账号名可点击跳转。 */
+    private fun setupAuthorBlock() {
+        val linkColor = ContextCompat.getColor(this, R.color.author_link)
+        val sb = SpannableStringBuilder()
+        sb.append(getString(R.string.author_header)).append("\n")
+        val rows = listOf(
+            Triple(getString(R.string.author_weibo_label), getString(R.string.author_weibo_name), URL_WEIBO),
+            Triple(getString(R.string.author_coolapk_label), getString(R.string.author_coolapk_name), URL_COOLAPK),
+            Triple(getString(R.string.author_github_label), getString(R.string.author_github_name), URL_GITHUB)
+        )
+        rows.forEach { (label, name, url) ->
+            sb.append("$label：")
+            val start = sb.length
+            sb.append(name)
+            val end = sb.length
+            sb.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Exception) {
+                    }
+                }
+            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(linkColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append("\n")
+        }
+        binding.tvAuthor.text = sb
+        binding.tvAuthor.movementMethod = LinkMovementMethod.getInstance()
+    }
+
     private fun requestNotifPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -146,5 +182,11 @@ class MainActivity : AppCompatActivity() {
         ) {
             notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    companion object {
+        const val URL_WEIBO = "https://weibo.com/u/3725737792"
+        const val URL_COOLAPK = "https://www.coolapk.com/u/3019478"
+        const val URL_GITHUB = "https://github.com/jiangshangwan"
     }
 }

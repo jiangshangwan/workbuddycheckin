@@ -23,7 +23,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
-        android:paddingBottom="88dp"
+        android:paddingBottom="150dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior" />
 
     <TextView
@@ -47,5 +47,19 @@
         android:contentDescription="@string/add_account"
         app:srcCompat="@android:drawable/ic_input_add"
         app:tint="@android:color/white" />
+
+    <!-- 左下角作者信息（链接可点击） -->
+    <TextView
+        android:id="@+id/tvAuthor"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="14dp"
+        android:background="@color/bg"
+        android:lineSpacingExtra="3dp"
+        android:padding="6dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
