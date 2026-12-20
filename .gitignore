@@ -13,3 +13,6 @@ captures/
 # 构建工具链（本地临时）
 *.apk
 *.aab
+
+# Release 附件除外
+!release-assets/*.apk
