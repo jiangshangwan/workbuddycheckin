@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WorkBuddy 签到助手</string>
+
+    <!-- 登录（内置 WebView） -->
+    <string name="menu_login">网页登录添加账号（扫码）</string>
+    <string name="login_title">登录 WorkBuddy</string>
+    <string name="login_default_label">扫码登录的账号</string>
+    <string name="login_status_loading">请在下方完成登录（支持微信扫码/QQ/手机号），登录成功后会自动抓取凭证</string>
+    <string name="login_status_capturing">登录成功，正在自动抓取凭证…</string>
+    <string name="login_status_retry">凭证尚未就绪（第 %1$d 次重试）：%2$s，6 秒后再试…</string>
+    <string name="login_status_verifying">正在验证凭证有效性…</string>
+    <string name="login_ok">✅ 登录成功（%1$s），已保存账号：%2$s</string>
+    <string name="login_verify_fail">⚠ 未能验证：%1$s（可稍后重试或用 Token 方式添加）</string>
+    <string name="login_web_only">⚠ 浏览器内会话有效，但 App 侧验证未通过：%1$s（已保存，可稍后重试）</string>
+    <string name="login_fail">未能自动抓取到凭证，请重新登录一次，或改用 Token 方式添加</string>
+
+    <!-- 主界面 -->
+    <string name="menu_checkin_now">立即签到</string>
+    <string name="menu_full_run">签到 + 派小猫旅行</string>
+    <string name="menu_travel_only">只派小猫旅行</string>
+    <string name="menu_logs">运行日志</string>
+    <string name="menu_settings">定时与设置</string>
+    <string name="running">运行中…</string>
+    <string name="add_account">添加账号</string>
+    <string name="empty_accounts">还没有账号\n点右下角 + 添加一个 WorkBuddy 账号</string>
+    <string name="delete_title">删除账号？</string>
+    <string name="delete_msg">将删除「%1$s」及其 Token，此操作不可恢复。</string>
+    <string name="delete_ok">删除</string>
+    <string name="cancel">取消</string>
+
+    <!-- 账号编辑 -->
+    <string name="edit_title_add">添加账号</string>
+    <string name="edit_title_edit">编辑账号</string>
+    <string name="hint_label">备注名（如：公司号 / 小号1）</string>
+    <string name="hint_token">Access Token（JWT，粘贴时可带 Bearer 前缀）</string>
+    <string name="hint_domain">接口域名（默认 www.workbuddy.cn）</string>
+    <string name="hint_location">派小猫固定地点 ID（1-4，留空 = 每次随机）</string>
+    <string name="label_enabled">启用该账号</string>
+    <string name="save">保存</string>
+    <string name="token_note">Token 只保存在本机（加密存储），不会上传到任何服务器。Token 有效期约 30 天，过期后需手动更新。</string>
+    <string name="need_label">请填写备注名</string>
+    <string name="need_token">请粘贴 Token</string>
+
+    <!-- 日志 -->
+    <string name="log_title">运行日志</string>
+    <string name="log_empty">暂无日志</string>
+    <string name="log_clear">清空日志</string>
+
+    <!-- 设置 -->
+    <string name="settings_title">定时与设置</string>
+    <string name="settings_auto">每日自动签到</string>
+    <string name="settings_time">执行时间（24 小时制）</string>
+    <string name="settings_hour">时</string>
+    <string name="settings_minute">分</string>
+    <string name="settings_travel">自动派小猫旅行（先领奖后派遣）</string>
+    <string name="settings_notify">完成后发送通知</string>
+    <string name="settings_save">保存设置</string>
+    <string name="settings_saved">已保存，下次执行时间：每日 %1$02d:%2$02d</string>
+    <string name="settings_auto_off">已关闭自动签到</string>
+    <string name="invalid_time">时间不合法（时 0-23，分 0-59）</string>
+    <string name="settings_note">自动任务由系统 WorkManager 调度：即使 App 未打开、设备重启后仍会执行；若系统省电策略限制了本应用后台运行，请在系统设置中将本应用设为「不受限制 / 允许后台活动」。</string>
+
+    <!-- 运行结果 -->
+    <string name="run_done">运行完成：%1$s</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DayNight 主题：默认跟随系统深色/浅色（MODE_NIGHT_FOLLOW_SYSTEM）；
+         深色配色见 values-night/colors.xml，同名资源自动切换 -->
+    <style name="Theme.WBCheckin" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="android:statusBarColor">@color/primary_dark</item>
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+</resources>

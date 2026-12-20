@@ -1,0 +1,55 @@
+package com.wbcheckin.app.data
+
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * 一个 WorkBuddy 账号。token 为 JWT（Access Token），只存本机加密存储。
+ */
+data class Account(
+    val id: String = UUID.randomUUID().toString(),
+    var label: String = "",
+    var token: String = "",
+    var domain: String = "www.workbuddy.cn",
+    var enabled: Boolean = true,
+    /** 派小猫旅行固定地点 ID（1-4），null = 随机 */
+    var locationId: Int? = null,
+    /** 网页登录抓到的会话 Cookie（token 为空时作为鉴权） */
+    var sessionCookie: String? = null,
+    /** 探测成功的签到 API base，避免每次重试 */
+    var apiBase: String? = null,
+    var updatedAt: Long = System.currentTimeMillis(),
+    var lastResult: String = "",
+    var lastRunAt: Long = 0L
+) {
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("label", label)
+        put("token", token)
+        put("domain", domain)
+        put("enabled", enabled)
+        put("locationId", locationId ?: JSONObject.NULL)
+        put("sessionCookie", sessionCookie ?: JSONObject.NULL)
+        put("apiBase", apiBase ?: JSONObject.NULL)
+        put("updatedAt", updatedAt)
+        put("lastResult", lastResult)
+        put("lastRunAt", lastRunAt)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): Account = Account(
+            id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+            label = o.optString("label"),
+            token = o.optString("token"),
+            domain = o.optString("domain").ifBlank { "www.workbuddy.cn" },
+            enabled = o.optBoolean("enabled", true),
+            locationId = if (o.isNull("locationId")) null else o.optInt("locationId"),
+            sessionCookie = if (o.isNull("sessionCookie")) null else o.optString("sessionCookie"),
+            apiBase = if (o.isNull("apiBase")) null else o.optString("apiBase"),
+            updatedAt = o.optLong("updatedAt"),
+            lastResult = o.optString("lastResult"),
+            lastRunAt = o.optLong("lastRunAt")
+        )
+    }
+}

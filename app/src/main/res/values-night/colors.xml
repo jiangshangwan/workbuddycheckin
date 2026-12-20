@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色模式配色：与 values/colors.xml 同名，系统切换深色时自动生效 -->
+<resources>
+    <color name="primary">#42A5F5</color>
+    <color name="primary_dark">#1E88E5</color>
+    <color name="accent">#4DB6AC</color>
+    <color name="bg">#121212</color>
+    <color name="text_primary">#E8EAED</color>
+    <color name="text_secondary">#9AA0A6</color>
+    <color name="success">#66BB6A</color>
+    <color name="warn">#FFA726</color>
+    <color name="error">#EF5350</color>
+</resources>
