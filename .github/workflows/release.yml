@@ -14,11 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: *** secrets.GITHUB_TOKEN }}
         run: |
+          ASSET="release-assets/WorkBuddyCheckin-1.0.0-debug.apk"
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
-            --notes "WorkBuddy 签到助手 $GITHUB_REF_NAME：多账号管理签到 + 派小猫旅行闭环 + 每日定时任务 + 结果通知 + 深色模式跟随系统。凭据 AES-256 加密仅存本机。" \
-            release-assets/WorkBuddyCheckin-1.0.0-debug.apk
+            --notes "WorkBuddy 签到助手 $GITHUB_REF_NAME：多账号管理签到 + 派小猫旅行闭环 + 每日定时任务 + 结果通知 + 深色模式跟随系统 + 作者信息页。凭据 AES-256 加密仅存本机。" \
+            "$ASSET" \
+          || gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber

@@ -2,6 +2,17 @@
 <resources>
     <string name="app_name">WorkBuddy 签到助手</string>
 
+    <!-- 作者信息 -->
+    <string name="menu_about">作者信息</string>
+    <string name="about_title">作者信息</string>
+    <string name="author_header">作者：</string>
+    <string name="author_weibo_label">微博</string>
+    <string name="author_weibo_name">李十六的日记本</string>
+    <string name="author_coolapk_label">酷安</string>
+    <string name="author_coolapk_name">江上晚</string>
+    <string name="author_github_label">GitHub</string>
+    <string name="author_github_name">jiangshangwan</string>
+
     <!-- 登录（内置 WebView） -->
     <string name="menu_login">网页登录添加账号（扫码）</string>
     <string name="login_title">登录 WorkBuddy</string>

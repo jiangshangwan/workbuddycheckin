@@ -27,6 +27,11 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".AboutActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
             android:name=".AccountEditActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity"

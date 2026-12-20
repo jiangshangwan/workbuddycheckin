@@ -10,4 +10,5 @@
     <color name="success">#66BB6A</color>
     <color name="warn">#FFA726</color>
     <color name="error">#EF5350</color>
+    <color name="author_link">#E8C87E</color>
 </resources>
