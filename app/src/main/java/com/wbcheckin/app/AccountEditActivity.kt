@@ -36,6 +36,10 @@ class AccountEditActivity : AppCompatActivity() {
             binding.etDomain.setText(acc.domain)
             binding.etLocation.setText(acc.locationId?.toString() ?: "")
             binding.swEnabled.isChecked = acc.enabled
+            // Cookie 会话账号：Token 可留空，给个说明避免困惑
+            if (!acc.sessionCookie.isNullOrBlank() && acc.token.isBlank()) {
+                binding.tilToken.helperText = getString(R.string.token_helper_cookie)
+            }
         }
         if (binding.etDomain.text.isNullOrBlank()) {
             binding.etDomain.setText("www.workbuddy.cn")
@@ -53,11 +57,12 @@ class AccountEditActivity : AppCompatActivity() {
         val location = binding.etLocation.text?.toString()?.trim()
             ?.takeIf { it.isNotEmpty() }?.toIntOrNull()
 
+        val hasCookie = editing?.sessionCookie?.isNullOrBlank() == false
         if (label.isEmpty()) {
             Toast.makeText(this, R.string.need_label, Toast.LENGTH_SHORT).show()
             return
         }
-        if (token.isEmpty()) {
+        if (token.isEmpty() && !hasCookie) {
             Toast.makeText(this, R.string.need_token, Toast.LENGTH_SHORT).show()
             return
         }

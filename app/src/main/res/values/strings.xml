@@ -51,6 +51,7 @@
     <string name="label_enabled">启用该账号</string>
     <string name="save">保存</string>
     <string name="token_note">Token 只保存在本机（加密存储），不会上传到任何服务器。Token 有效期约 30 天，过期后需手动更新。</string>
+    <string name="token_helper_cookie">当前账号为扫码登录（会话 Cookie），Token 可留空</string>
     <string name="need_label">请填写备注名</string>
     <string name="need_token">请粘贴 Token</string>
 
