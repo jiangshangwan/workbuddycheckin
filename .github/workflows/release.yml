@@ -14,18 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create or replace release asset
-        env:
-          GH_TOKEN: *** secrets.GITHUB_TOKEN }}
-        run: |
-          ASSET="release-assets/WorkBuddyCheckin-1.0.0-debug.apk"
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "Release 已存在，替换资产"
-            gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
-          else
-            echo "创建 Release"
-            gh release create "$GITHUB_REF_NAME" \
-              --title "$GITHUB_REF_NAME" \
-              --notes "WorkBuddy 签到助手 $GITHUB_REF_NAME：多账号管理签到 + 派小猫旅行闭环 + 每日定时任务 + 结果通知 + 深色模式跟随系统。凭据 AES-256 加密仅存本机。" \
-              "$ASSET"
-          fi
+      # 该 action 内部自动使用工作流令牌，无需在本文件写任何令牌表达式
+      - name: Create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/WorkBuddyCheckin-1.0.0-debug.apk
+          generate_release_notes: true
