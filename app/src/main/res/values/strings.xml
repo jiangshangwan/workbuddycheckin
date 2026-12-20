@@ -17,11 +17,12 @@
     <string name="menu_login">网页登录添加账号（扫码）</string>
     <string name="login_title">登录 WorkBuddy</string>
     <string name="login_default_label">扫码登录的账号</string>
+    <string name="login_add_another">添加另一个账号</string>
     <string name="login_status_loading">请在下方完成登录（支持微信扫码/QQ/手机号），登录成功后会自动抓取凭证</string>
     <string name="login_status_capturing">登录成功，正在自动抓取凭证…</string>
     <string name="login_status_retry">凭证尚未就绪（第 %1$d 次重试）：%2$s，6 秒后再试…</string>
     <string name="login_status_verifying">正在验证凭证有效性…</string>
-    <string name="login_ok">✅ 登录成功（%1$s），已保存账号：%2$s</string>
+    <string name="login_ok">✅ 登录成功（%1$s），已添加账号「%2$s」（可点击卡片重命名）：%3$s</string>
     <string name="login_verify_fail">⚠ 未能验证：%1$s（可稍后重试或用 Token 方式添加）</string>
     <string name="login_web_only">⚠ 浏览器内会话有效，但 App 侧验证未通过：%1$s（已保存，可稍后重试）</string>
     <string name="login_fail">未能自动抓取到凭证，请重新登录一次，或改用 Token 方式添加</string>

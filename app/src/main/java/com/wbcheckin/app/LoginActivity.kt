@@ -7,6 +7,7 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -58,7 +59,25 @@ class LoginActivity : AppCompatActivity() {
         binding.tvStatus.text = getString(R.string.login_status_loading)
 
         setupWebView()
-        binding.webview.loadUrl(LOGIN_URL)
+        // 每次添加账号都从干净会话开始：否则 WebView 会带着上一个账号的 Cookie
+        // 直接进工作台，永远只能抓到第一个账号
+        cleanSessionThenLoad()
+    }
+
+    private fun cleanSessionThenLoad() {
+        binding.tvStatus.text = getString(R.string.login_status_loading)
+        try {
+            WebStorage.getInstance().deleteAllData()
+            binding.webview.clearCache(true)
+            binding.webview.clearFormData()
+            binding.webview.clearHistory()
+        } catch (_: Exception) {
+        }
+        CookieManager.getInstance().removeAllCookies {
+            runOnUiThread {
+                if (!done && !isFinishing) binding.webview.loadUrl(LOGIN_URL)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -123,7 +142,7 @@ class LoginActivity : AppCompatActivity() {
             return
         }
         val acc = Account(
-            label = getString(R.string.login_default_label),
+            label = nextLabel(),
             token = jwt ?: "",
             domain = "www.workbuddy.cn",
             sessionCookie = cookie
@@ -149,7 +168,7 @@ class LoginActivity : AppCompatActivity() {
                 store.upsert(acc)
                 Toast.makeText(
                     this@LoginActivity,
-                    getString(R.string.login_ok, credentialType(acc), result.message),
+                    getString(R.string.login_ok, credentialType(acc), acc.label, result.message),
                     Toast.LENGTH_LONG
                 ).show()
                 finish()
@@ -194,6 +213,19 @@ class LoginActivity : AppCompatActivity() {
             ).show()
             finish()
         }
+    }
+
+    /** 新账号自动命名（可重名避让），稍后可在列表里点击修改备注。 */
+    private fun nextLabel(): String {
+        val base = getString(R.string.login_default_label)
+        val used = store.loadAll().map { it.label }.toSet()
+        var n = 1
+        var name = "$base$n"
+        while (name in used) {
+            n++
+            name = "$base$n"
+        }
+        return name
     }
 
     private fun credentialType(acc: Account): String = when {
