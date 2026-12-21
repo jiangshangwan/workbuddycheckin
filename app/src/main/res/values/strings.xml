@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WorkBuddy 签到助手</string>
+    <string name="app_subtitle">多账号签到 · 到点自动领奖</string>
 
     <!-- 作者信息 -->
     <string name="menu_about">作者信息</string>

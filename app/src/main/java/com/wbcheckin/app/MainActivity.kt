@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
         store = AccountStore(this)
 
         binding.toolbar.title = getString(R.string.app_name)
+        binding.toolbar.subtitle = getString(R.string.app_subtitle)
         binding.toolbar.inflateMenu(R.menu.menu_main)
         binding.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -101,7 +102,7 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         val list = store.loadAll()
         adapter.submit(list)
-        binding.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        binding.emptyBox.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun openEdit(acc: Account?) {

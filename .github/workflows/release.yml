@@ -18,5 +18,5 @@ jobs:
       - name: Create or update release
         uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/WorkBuddyCheckin-1.0.0-debug.apk
+          files: release-assets/WorkBuddyCheckin-1.2-debug.apk
           generate_release_notes: true

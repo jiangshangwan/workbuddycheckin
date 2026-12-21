@@ -2,7 +2,9 @@ package com.wbcheckin.app.ui
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
+import com.wbcheckin.app.R
 import com.wbcheckin.app.data.Account
 import com.wbcheckin.app.databinding.ItemAccountBinding
 import com.wbcheckin.app.util.JwtUtil
@@ -35,7 +37,9 @@ class AccountAdapter(
         val acc = items[position]
         val b = holder.binding
 
-        b.tvLabel.text = acc.label.ifBlank { "账号 ${position + 1}" }
+        val name = acc.label.ifBlank { "账号 ${position + 1}" }
+        b.tvLabel.text = name
+        b.tvAvatar.text = name.take(1).uppercase()
 
         val exp = JwtUtil.expMillis(acc.token)
         val expText = when {
@@ -46,6 +50,13 @@ class AccountAdapter(
         }
         b.tvMeta.text = "${acc.domain} · ${JwtUtil.mask(acc.token)} · $expText"
         b.tvStatus.text = acc.lastResult.ifBlank { "尚未运行" }
+        // 状态着色：成功绿 / 失效红 / 其余正文色
+        b.tvStatus.setTextColor(ContextCompat.getColor(b.root.context, when {
+            acc.lastResult.contains("失败") || acc.lastResult.contains("异常") -> R.color.error
+            acc.lastResult.contains("失效") || acc.lastResult.contains("过期") -> R.color.warn
+            acc.lastResult.contains("成功") || acc.lastResult.contains("已签") -> R.color.success
+            else -> R.color.text_primary
+        }))
 
         b.swEnabled.setOnCheckedChangeListener(null)
         b.swEnabled.isChecked = acc.enabled
