@@ -37,7 +37,12 @@ object WorkBuddyClient {
         val streakDays: String? = null
     )
 
-    data class TravelResult(val message: String, val state: String? = null)
+    data class TravelResult(
+        val message: String,
+        val state: String? = null,
+        /** 距到达还有多少毫秒（traveling 时非空，用于定时自动领奖） */
+        val nextArriveMs: Long? = null
+    )
 
     private data class ApiResponse(val httpCode: Int, val json: JSONObject?)
 
@@ -335,16 +340,16 @@ object WorkBuddyClient {
             else -> state.ifBlank { "未知" }
         }
         val locName = status.optJSONObject("location")?.optString("name").orEmpty()
-        val remain = run {
-            val arrive = status.optLong("arrive_at", 0L)
-            val serverNow = status.optLong("server_now", 0L)
-            if (state == "traveling" && arrive > 0 && serverNow > 0) {
-                val ms = (arrive - serverNow).coerceAtLeast(0L) * 1000
-                "，到达剩余 ${fmtDuration(ms)}"
-            } else ""
-        }
+        val arrive = status.optLong("arrive_at", 0L)
+        val serverNow = status.optLong("server_now", 0L)
+        val nextArriveMs = if (state == "traveling" && arrive > 0 && serverNow > 0 && arrive > serverNow) {
+            (arrive - serverNow) * 1000L
+        } else null
+        val remain = if (nextArriveMs != null) {
+            "，到达剩余 ${fmtDuration(nextArriveMs)}"
+        } else ""
         val tail = "旅行状态：$stateText${if (locName.isNotBlank()) " @ $locName" else ""}$remain"
-        return TravelResult((logs + tail).joinToString("；"), state)
+        return TravelResult((logs + tail).joinToString("；"), state, nextArriveMs)
     }
 
     private fun travelClaim(account: Account): String {

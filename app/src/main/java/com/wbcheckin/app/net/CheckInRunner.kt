@@ -47,30 +47,37 @@ object CheckInRunner {
         if (targets.isEmpty()) return@withContext "没有可运行的启用账号"
 
         val semaphore = Semaphore(MAX_CONCURRENCY)
-        val results: List<Account> = coroutineScope {
+        val results: List<Pair<Account, Long?>> = coroutineScope {
             targets.map { acc ->
                 async {
                     semaphore.withPermit {
-                        acc to runOne(acc, travel, travelOnly, checkOnly)
+                        val (msg, nextMs) = runOne(acc, travel, travelOnly, checkOnly)
+                        acc.lastResult = msg
+                        acc.lastRunAt = System.currentTimeMillis()
+                        acc to nextMs
                     }
                 }
-            }.awaitAll().map { (acc, msg) ->
-                acc.lastResult = msg
-                acc.lastRunAt = System.currentTimeMillis()
-                acc
-            }
+            }.awaitAll()
         }
         // 顺序回写，避免并发写配置丢数据
-        store.saveResults(results)
+        store.saveResults(results.map { it.first })
 
-        val okCount = results.count { !it.lastResult.contains("失败") && !it.lastResult.contains("失效") }
+        // 自续链：有在途小猫时定时到点自动领奖（领完 runOne 会再派遣，继续链）
+        val nextMs = results.mapNotNull { it.second }.minOrNull()
+        if (travel && !checkOnly && nextMs != null) {
+            com.wbcheckin.app.work.Scheduler.scheduleTravelClaim(context, nextMs)
+        }
+
+        val okCount = results.count {
+            !it.first.lastResult.contains("失败") && !it.first.lastResult.contains("失效")
+        }
         val failCount = results.size - okCount
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val summary = buildString {
             append("共 ${results.size} 个账号：成功 $okCount")
             if (failCount > 0) append("，失败 $failCount")
         }
-        val detail = results.joinToString("\n") { "${it.label.ifBlank { it.domain }}：${it.lastResult}" }
+        val detail = results.joinToString("\n") { "${it.first.label.ifBlank { it.first.domain }}：${it.first.lastResult}" }
 
         LogStore(context).append("[$timeStr] $summary", detail)
 
@@ -82,15 +89,18 @@ object CheckInRunner {
         summary
     }
 
-    private fun runOne(acc: Account, travel: Boolean, travelOnly: Boolean, checkOnly: Boolean): String {
+    private fun runOne(acc: Account, travel: Boolean, travelOnly: Boolean, checkOnly: Boolean): Pair<String, Long?> {
         val parts = mutableListOf<String>()
+        var nextMs: Long? = null
         if (!travelOnly) {
             val r = WorkBuddyClient.checkIn(acc, checkOnly)
             parts.add(r.message)
         }
         if (travel && !checkOnly) {
-            parts.add(WorkBuddyClient.travelAuto(acc).message)
+            val t = WorkBuddyClient.travelAuto(acc)
+            parts.add(t.message)
+            nextMs = t.nextArriveMs
         }
-        return parts.joinToString("；")
+        return parts.joinToString("；") to nextMs
     }
 }

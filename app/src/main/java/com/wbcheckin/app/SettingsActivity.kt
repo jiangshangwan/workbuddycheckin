@@ -46,6 +46,12 @@ class SettingsActivity : AppCompatActivity() {
         settings.notifyEnabled = binding.swNotify.isChecked
 
         Scheduler.schedule(this)
+        if (settings.travelEnabled) {
+            // 开着旅行自动化：立即跑一次领奖+派遣，把链续上
+            com.wbcheckin.app.work.Scheduler.scheduleTravelClaim(this, 60_000L)
+        } else {
+            com.wbcheckin.app.work.Scheduler.cancelTravelChain(this)
+        }
 
         val msg = if (settings.autoEnabled) {
             getString(R.string.settings_saved, hour, minute)
