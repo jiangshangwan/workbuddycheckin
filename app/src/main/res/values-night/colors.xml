@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 深色模式配色：与 values/colors.xml 同名，系统切换深色时自动生效 -->
+<!-- 深色模式（MIUI 暗色：纯黑底 + 深灰卡片） -->
 <resources>
-    <color name="primary">#7C8CFF</color>
-    <color name="primary_dark">#5B6CFF</color>
+    <color name="primary">#4E8CFF</color>
+    <color name="primary_dark">#3A78F0</color>
     <color name="accent">#3BC9DB</color>
-    <color name="bg">#101322</color>
-    <color name="text_primary">#E9EDFA</color>
-    <color name="text_secondary">#8B98B8</color>
-    <color name="success">#3DDC84</color>
-    <color name="warn">#FFA726</color>
-    <color name="error">#FF6B6B</color>
-    <color name="author_link">#A48BFF</color>
-    <color name="avatar_bg">#232A45</color>
-    <color name="avatar_fg">#A9B6FF</color>
-    <color name="chip_bg">#1C2138</color>
+    <color name="bg">#000000</color>
+    <color name="tile_bg">#1C1C1E</color>
+    <color name="text_primary">#F5F5F7</color>
+    <color name="text_secondary">#98989F</color>
+    <color name="success">#30D158</color>
+    <color name="warn">#FF9F0A</color>
+    <color name="error">#FF6961</color>
+    <color name="author_link">#6FA8FF</color>
+    <color name="avatar_bg">#1F2633</color>
+    <color name="avatar_fg">#8FB3FF</color>
+    <color name="chip_bg">#1C1C1E</color>
 </resources>

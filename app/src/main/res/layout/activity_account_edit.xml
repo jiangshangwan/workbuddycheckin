@@ -16,9 +16,9 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            android:background="@color/primary"
-            app:navigationIconTint="@android:color/white"
-            app:titleTextColor="@android:color/white"
+            android:background="@color/bg"
+            app:navigationIconTint="@color/text_primary"
+            app:titleTextColor="@color/text_primary"
             xmlns:app="http://schemas.android.com/apk/res-auto" />
 
         <com.google.android.material.textfield.TextInputLayout

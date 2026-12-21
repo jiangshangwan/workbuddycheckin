@@ -15,10 +15,10 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            android:background="@color/primary"
-            app:navigationIconTint="@android:color/white"
+            android:background="@color/bg"
+            app:navigationIconTint="@color/text_primary"
             app:title="@string/settings_title"
-            app:titleTextColor="@android:color/white" />
+            app:titleTextColor="@color/text_primary" />
 
         <LinearLayout
             android:layout_width="match_parent"

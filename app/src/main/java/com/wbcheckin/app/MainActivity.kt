@@ -29,6 +29,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 主页（MIUI/HyperOS 风格）：大标题 + 一键全跑大卡 + 三枚快捷磁贴 + 账号分组列表。
+ * 菜单收进磁贴与右上角小圆钮（日志/设置）。
+ */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -48,31 +52,18 @@ class MainActivity : AppCompatActivity() {
 
         store = AccountStore(this)
 
-        binding.toolbar.title = getString(R.string.app_name)
-        binding.toolbar.subtitle = getString(R.string.app_subtitle)
-        binding.toolbar.inflateMenu(R.menu.menu_main)
-        binding.toolbar.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                R.id.action_login -> {
-                    startActivity(Intent(this, LoginActivity::class.java)); true
-                }
-                R.id.action_full_run -> {
-                    runCheck(travel = true); true
-                }
-                R.id.action_checkin -> {
-                    runCheck(travel = false); true
-                }
-                R.id.action_travel -> {
-                    runTravelOnly(); true
-                }
-                R.id.action_logs -> {
-                    startActivity(Intent(this, LogActivity::class.java)); true
-                }
-                R.id.action_settings -> {
-                    startActivity(Intent(this, SettingsActivity::class.java)); true
-                }
-                else -> false
-            }
+        // 快捷操作磁贴
+        binding.heroTile.setOnClickListener { runCheck(travel = true) }
+        binding.tileCheckin.setOnClickListener { runCheck(travel = false) }
+        binding.tileTravel.setOnClickListener { runTravelOnly() }
+        binding.tileLogin.setOnClickListener {
+            startActivity(Intent(this, LoginActivity::class.java))
+        }
+        binding.btnLogs.setOnClickListener {
+            startActivity(Intent(this, LogActivity::class.java))
+        }
+        binding.btnSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
         }
 
         adapter = AccountAdapter(
@@ -86,8 +77,6 @@ class MainActivity : AppCompatActivity() {
         )
         binding.recycler.layoutManager = LinearLayoutManager(this)
         binding.recycler.adapter = adapter
-
-        binding.fabAdd.setOnClickListener { openEdit(null) }
 
         setupAuthorBlock()
         requestNotifPermissionIfNeeded()
@@ -132,10 +121,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchRun(block: suspend () -> String) {
-        binding.toolbar.subtitle = getString(R.string.running)
+        Toast.makeText(this, R.string.running, Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val summary = withContext(Dispatchers.IO) { block() }
-            binding.toolbar.subtitle = null
             refresh()
             Toast.makeText(
                 this@MainActivity,

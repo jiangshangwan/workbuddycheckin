@@ -2,6 +2,12 @@
 <resources>
     <string name="app_name">WorkBuddy 签到助手</string>
     <string name="app_subtitle">多账号签到 · 到点自动领奖</string>
+    <string name="hero_title">一键签到 + 派小猫旅行</string>
+    <string name="hero_sub">全自动闭环 · 到点自动领奖</string>
+    <string name="tile_checkin">仅签到</string>
+    <string name="tile_travel">仅派小猫</string>
+    <string name="tile_login">扫码登录</string>
+    <string name="section_accounts">我的账号</string>
 
     <!-- 作者信息 -->
     <string name="menu_about">作者信息</string>
