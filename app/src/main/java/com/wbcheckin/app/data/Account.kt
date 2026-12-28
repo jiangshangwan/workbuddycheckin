@@ -21,12 +21,22 @@ data class Account(
     var updatedAt: Long = System.currentTimeMillis(),
     var lastResult: String = "",
     var lastRunAt: Long = 0L,
-    /** 剩余可用积分（各资源包剩余量求和，随签到/刷新回写） */
+    /** 剩余可用积分（所有未过期积分之和，与官网「套餐与积分」页一致；随签到/刷新回写，取不到为 null） */
     var balance: String? = null,
     /** 连续签到天数（streak_days） */
     var streakDays: String? = null,
     /** 最近一次确认已签到的日期 yyyyMMdd */
-    var lastCheckinDate: String? = null
+    var lastCheckinDate: String? = null,
+    /** 派小猫最近一次状态：idle / traveling / arrived */
+    var travelState: String? = null,
+    /** 派小猫当前所在地点名称 */
+    var travelLocation: String? = null,
+    /** 预计到达时间（本地毫秒时间戳，traveling 时有效） */
+    var travelEtaAt: Long? = null,
+    /** 派小猫状态更新时间 */
+    var travelUpdatedAt: Long = 0L,
+    /** 当日派遣次数是否已用完 */
+    var travelDailyLimited: Boolean = false
 ) {
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -44,6 +54,11 @@ data class Account(
         put("balance", balance ?: JSONObject.NULL)
         put("streakDays", streakDays ?: JSONObject.NULL)
         put("lastCheckinDate", lastCheckinDate ?: JSONObject.NULL)
+        put("travelState", travelState ?: JSONObject.NULL)
+        put("travelLocation", travelLocation ?: JSONObject.NULL)
+        put("travelEtaAt", travelEtaAt ?: JSONObject.NULL)
+        put("travelUpdatedAt", travelUpdatedAt)
+        put("travelDailyLimited", travelDailyLimited)
     }
 
     companion object {
@@ -61,7 +76,12 @@ data class Account(
             lastRunAt = o.optLong("lastRunAt"),
             balance = if (o.isNull("balance")) null else o.optString("balance"),
             streakDays = if (o.isNull("streakDays")) null else o.optString("streakDays"),
-            lastCheckinDate = if (o.isNull("lastCheckinDate")) null else o.optString("lastCheckinDate")
+            lastCheckinDate = if (o.isNull("lastCheckinDate")) null else o.optString("lastCheckinDate"),
+            travelState = if (o.isNull("travelState")) null else o.optString("travelState"),
+            travelLocation = if (o.isNull("travelLocation")) null else o.optString("travelLocation"),
+            travelEtaAt = if (o.isNull("travelEtaAt")) null else o.optLong("travelEtaAt"),
+            travelUpdatedAt = o.optLong("travelUpdatedAt"),
+            travelDailyLimited = o.optBoolean("travelDailyLimited", false)
         )
     }
 }

@@ -106,8 +106,10 @@ object CheckInRunner {
         if (!travelOnly) {
             val r = WorkBuddyClient.checkIn(acc, checkOnly)
             parts.add(r.message)
-            // 看板数据回写：剩余可用积分（资源包剩余量求和）/ 连续天数 / 签到日历
-            WorkBuddyClient.queryResourceBalance(acc)?.let { acc.balance = it }
+            // 看板数据回写：剩余可用积分（data.TotalCredits，取不到就清空，不保留旧值/累计值）/ 连续天数 / 签到日历
+            val balance = WorkBuddyClient.queryResourceBalance(acc)
+            acc.balance = balance
+            if (balance == null) parts.add("余额未取到（${WorkBuddyClient.lastBalanceProbe}）")
             r.streakDays?.let { acc.streakDays = it }
             val checkedToday = r.todayCheckedIn == true ||
                 r.state == WorkBuddyClient.CheckState.SIGNED ||
@@ -118,10 +120,18 @@ object CheckInRunner {
                 com.wbcheckin.app.data.CheckinStore(context).markChecked(today, acc.id)
             }
         }
-        if (travel && !checkOnly) {
-            val t = WorkBuddyClient.travelAuto(acc)
+        if (travel) {
+            // 只查状态时用 readOnly 拉一次旅行状态，供首页看板展示，不做领取/派遣
+            val t = WorkBuddyClient.travelAuto(acc, readOnly = checkOnly)
             parts.add(t.message)
             nextMs = t.nextArriveMs
+            if (t.state != null) {
+                acc.travelState = t.state
+                acc.travelLocation = t.location
+                acc.travelEtaAt = t.etaAt
+                acc.travelDailyLimited = t.dailyLimited
+                acc.travelUpdatedAt = System.currentTimeMillis()
+            }
         }
         return parts.joinToString("；") to nextMs
     }
