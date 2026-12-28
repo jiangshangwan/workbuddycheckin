@@ -89,7 +89,7 @@ fun AppRoot() {
             )
 
             null -> GlassScaffold(
-                tabs = listOf(TabSpec("🏠", "主页"), TabSpec("👤", "我的")),
+                tabs = listOf(TabSpec(WbIcons.Home, "主页"), TabSpec(WbIcons.Account, "我的")),
                 selectedIndex = tab,
                 onSelect = { tab = it }
             ) { contentModifier ->
@@ -100,7 +100,7 @@ fun AppRoot() {
                             running = running,
                             refreshing = refreshing,
                             onRun = { travel, travelOnly -> run(travel, travelOnly) },
-                            onRefresh = { run(travel = false, travelOnly = false, checkOnly = true) },
+                            onRefresh = { run(travel = true, travelOnly = false, checkOnly = true) },
                             onOpenLogs = { overlay = Overlay.Logs }
                         )
 

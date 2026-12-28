@@ -1,28 +1,100 @@
 package com.wbcheckin.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.wbcheckin.app.data.Account
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
- * 账号编辑弹窗（WindowDialog + miuix TextField）。
+ * 自绘圆角弹窗。
+ *
+ * 不用 miuix 的 WindowDialog：它在 Compose Multiplatform 1.13 + navigationevent 1.2
+ * 组合下，弹窗子组合里没有 LocalNavigationEventDispatcherOwner，内部注册返回手势时
+ * 直接抛 IllegalStateException，表现为点账号就闪退。
+ */
+@Composable
+private fun CardDialog(
+    title: String,
+    summary: String? = null,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.5f))
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null
+                ) { onDismiss() },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(WBColors.card())
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null
+                    ) { }
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = WBColors.textPrimary(),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (summary != null) {
+                    Text13(text = summary, modifier = Modifier.padding(top = 8.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * 账号编辑弹窗（TextField 用 miuix，外壳自绘）。
  * 只支持编辑已有账号——添加统一走扫码登录。
  */
 @Composable
@@ -32,10 +104,9 @@ fun AccountDialog(
     onDelete: (Account) -> Unit,
     onDismiss: () -> Unit
 ) {
-    WindowDialog(
-        show = true,
+    CardDialog(
         title = "编辑账号",
-        onDismissRequest = onDismiss
+        onDismiss = onDismiss
     ) {
         key(account.id) {
             val labelState = rememberTextFieldState(initialText = account.label)
@@ -113,11 +184,10 @@ fun DeleteDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    WindowDialog(
-        show = true,
+    CardDialog(
         title = "删除账号？",
         summary = "将删除「${account.label.ifBlank { account.domain }}」及其凭证，此操作不可恢复。",
-        onDismissRequest = onDismiss
+        onDismiss = onDismiss
     ) {
         Row(
             Modifier.fillMaxWidth(),
