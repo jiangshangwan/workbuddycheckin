@@ -21,10 +21,8 @@
     <string name="author_github_name">jiangshangwan</string>
 
     <!-- 登录（内置 WebView） -->
-    <string name="menu_login">网页登录添加账号（扫码）</string>
     <string name="login_title">登录 WorkBuddy</string>
     <string name="login_default_label">扫码登录的账号</string>
-    <string name="login_add_another">添加另一个账号</string>
     <string name="login_status_loading">请在下方完成登录（支持微信扫码/QQ/手机号），登录成功后会自动抓取凭证</string>
     <string name="login_status_capturing">登录成功，正在自动抓取凭证…</string>
     <string name="login_status_retry">凭证尚未就绪（第 %1$d 次重试）：%2$s，6 秒后再试…</string>
@@ -35,21 +33,16 @@
     <string name="login_fail">未能自动抓取到凭证，请重新登录一次，或改用 Token 方式添加</string>
 
     <!-- 主界面 -->
-    <string name="menu_checkin_now">立即签到</string>
-    <string name="menu_full_run">签到 + 派小猫旅行</string>
-    <string name="menu_travel_only">只派小猫旅行</string>
     <string name="menu_logs">运行日志</string>
     <string name="menu_settings">定时与设置</string>
     <string name="running">运行中…</string>
-    <string name="add_account">添加账号</string>
-    <string name="empty_accounts">还没有账号\n点右下角 + 添加一个 WorkBuddy 账号</string>
+    <string name="empty_accounts">还没有账号\n点上方「扫码登录」添加账号</string>
     <string name="delete_title">删除账号？</string>
     <string name="delete_msg">将删除「%1$s」及其 Token，此操作不可恢复。</string>
     <string name="delete_ok">删除</string>
     <string name="cancel">取消</string>
 
     <!-- 账号编辑 -->
-    <string name="edit_title_add">添加账号</string>
     <string name="edit_title_edit">编辑账号</string>
     <string name="hint_label">备注名（如：公司号 / 小号1）</string>
     <string name="hint_token">Access Token（JWT，粘贴时可带 Bearer 前缀）</string>
@@ -57,8 +50,10 @@
     <string name="hint_location">派小猫固定地点 ID（1-4，留空 = 每次随机）</string>
     <string name="label_enabled">启用该账号</string>
     <string name="save">保存</string>
+    <string name="edit_delete">删除该账号</string>
+    <string name="deleted">已删除账号</string>
+    <string name="section_accounts_hint">长按卡片可删除</string>
     <string name="token_note">Token 只保存在本机（加密存储），不会上传到任何服务器。Token 有效期约 30 天，过期后需手动更新。</string>
-    <string name="token_helper_cookie">当前账号为扫码登录（会话 Cookie），Token 可留空</string>
     <string name="need_label">请填写备注名</string>
     <string name="need_token">请粘贴 Token</string>
 

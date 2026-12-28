@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色窗口主题（Compose 内部自行切色，这里只管窗口底色/状态栏） -->
+    <style name="Theme.WBCheckin" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/primary_dark</item>
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+</resources>

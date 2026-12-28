@@ -20,7 +20,13 @@ data class Account(
     var apiBase: String? = null,
     var updatedAt: Long = System.currentTimeMillis(),
     var lastResult: String = "",
-    var lastRunAt: Long = 0L
+    var lastRunAt: Long = 0L,
+    /** 剩余可用积分（各资源包剩余量求和，随签到/刷新回写） */
+    var balance: String? = null,
+    /** 连续签到天数（streak_days） */
+    var streakDays: String? = null,
+    /** 最近一次确认已签到的日期 yyyyMMdd */
+    var lastCheckinDate: String? = null
 ) {
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -35,6 +41,9 @@ data class Account(
         put("updatedAt", updatedAt)
         put("lastResult", lastResult)
         put("lastRunAt", lastRunAt)
+        put("balance", balance ?: JSONObject.NULL)
+        put("streakDays", streakDays ?: JSONObject.NULL)
+        put("lastCheckinDate", lastCheckinDate ?: JSONObject.NULL)
     }
 
     companion object {
@@ -49,7 +58,10 @@ data class Account(
             apiBase = if (o.isNull("apiBase")) null else o.optString("apiBase"),
             updatedAt = o.optLong("updatedAt"),
             lastResult = o.optString("lastResult"),
-            lastRunAt = o.optLong("lastRunAt")
+            lastRunAt = o.optLong("lastRunAt"),
+            balance = if (o.isNull("balance")) null else o.optString("balance"),
+            streakDays = if (o.isNull("streakDays")) null else o.optString("streakDays"),
+            lastCheckinDate = if (o.isNull("lastCheckinDate")) null else o.optString("lastCheckinDate")
         )
     }
 }

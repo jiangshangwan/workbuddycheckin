@@ -1,7 +1,7 @@
-package com.wbcheckin.app
+package com.wbcheckin.app.ui
 
 import android.annotation.SuppressLint
-import android.os.Bundle
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -11,88 +11,108 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.wbcheckin.app.R
 import com.wbcheckin.app.data.Account
 import com.wbcheckin.app.data.AccountStore
-import com.wbcheckin.app.databinding.ActivityLoginBinding
 import com.wbcheckin.app.net.WorkBuddyClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 内置网页登录：WebView 打开 WorkBuddy 登录页（微信扫码等），登录后自动抓凭证。
+ * 扫码登录页（Compose + 内置 WebView）：登录后自动抓凭证，逻辑与旧 LoginActivity 一致。
  *
  * 抓取策略（三保险）：
  *   1. JS 扫 localStorage / sessionStorage / IndexedDB 找 JWT；
  *   2. 合并多个域名的会话 Cookie；
  *   3. 页面内同源 fetch 实测会话有效性（ground truth）。
- * 验证采用「浏览器内实测 + App 侧接口实测」双通道对照，结果如实展示。
+ * 并发防护：抓取任务合并 + verifying 互斥 + 凭证去重，杜绝一次登录冒出两个账号。
  */
-class LoginActivity : AppCompatActivity() {
+@Composable
+fun LoginScreen(
+    scope: CoroutineScope,
+    onDone: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val engine = remember {
+        LoginEngine(context, scope, onDone)
+    }
+    val webView = remember {
+        WebView(context).also { engine.attach(it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { engine.destroy() }
+    }
 
-    private lateinit var binding: ActivityLoginBinding
-    private lateinit var store: AccountStore
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(title = context.getString(R.string.login_title), onBack = onBack)
+        Text13(
+            text = engine.status,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        )
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { webView }
+        )
+    }
+}
+
+/** 登录抓凭证引擎（与视图无关，方便 Compose / Activity 两处复用）。 */
+class LoginEngine(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onDone: () -> Unit
+) {
+    var status: String by mutableStateOf(context.getString(R.string.login_status_loading))
+    private val store = AccountStore(context)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var done = false
     private var attempts = 0
     private var loggedIn = false
+    /** 凭证验证互斥：同一时间只允许一条抓取/验证流程，防止并发造成重复账号 */
+    private var verifying = false
 
     /** 页面内同源探测结果：code=HTTP 状态码（-1=异常），body=响应片段 */
     private var webProbeCode: Int? = null
     private var webProbeBody: String = ""
 
+    private lateinit var webview: WebView
     private val captureRunnable = Runnable { captureCredential() }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        binding = ActivityLoginBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        store = AccountStore(this)
-
-        binding.toolbar.title = getString(R.string.login_title)
-        binding.toolbar.setNavigationIcon(R.drawable.ic_back)
-        binding.toolbar.setNavigationOnClickListener { finish() }
-        binding.tvStatus.text = getString(R.string.login_status_loading)
-
-        setupWebView()
-        // 每次添加账号都从干净会话开始：否则 WebView 会带着上一个账号的 Cookie
-        // 直接进工作台，永远只能抓到第一个账号
-        cleanSessionThenLoad()
-    }
-
-    private fun cleanSessionThenLoad() {
-        binding.tvStatus.text = getString(R.string.login_status_loading)
-        try {
-            WebStorage.getInstance().deleteAllData()
-            binding.webview.clearCache(true)
-            binding.webview.clearFormData()
-            binding.webview.clearHistory()
-        } catch (_: Exception) {
-        }
-        CookieManager.getInstance().removeAllCookies {
-            runOnUiThread {
-                if (!done && !isFinishing) binding.webview.loadUrl(LOGIN_URL)
-            }
-        }
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
-        val ws = binding.webview.settings
+    fun attach(wv: WebView) {
+        webview = wv
+        val ws = wv.settings
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.databaseEnabled = true
         ws.userAgentString = DESKTOP_UA
 
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(binding.webview, true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
 
-        binding.webview.addJavascriptInterface(JsBridge(), "AndroidBridge")
-        binding.webview.webViewClient = object : WebViewClient() {
+        wv.addJavascriptInterface(JsBridge(), "AndroidBridge")
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -102,9 +122,35 @@ class LoginActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 if (url?.contains("login") == false && !done) {
                     loggedIn = true
-                    binding.tvStatus.text = getString(R.string.login_status_capturing)
+                    status = context.getString(R.string.login_status_capturing)
+                    // 合并短时间内的多次页面回调：先清掉排队中的旧抓取，避免并发
+                    mainHandler.removeCallbacks(captureRunnable)
                     mainHandler.postDelayed(captureRunnable, 2000)
                 }
+            }
+        }
+        // 每次添加账号都从干净会话开始：否则 WebView 会带着上一个账号的 Cookie
+        // 直接进工作台，永远只能抓到第一个账号
+        cleanSessionThenLoad()
+    }
+
+    fun destroy() {
+        mainHandler.removeCallbacks(captureRunnable)
+        if (::webview.isInitialized) webview.destroy()
+    }
+
+    private fun cleanSessionThenLoad() {
+        status = context.getString(R.string.login_status_loading)
+        try {
+            WebStorage.getInstance().deleteAllData()
+            webview.clearCache(true)
+            webview.clearFormData()
+            webview.clearHistory()
+        } catch (_: Exception) {
+        }
+        CookieManager.getInstance().removeAllCookies {
+            mainHandler.post {
+                if (!done) webview.loadUrl(LOGIN_URL)
             }
         }
     }
@@ -112,12 +158,12 @@ class LoginActivity : AppCompatActivity() {
     inner class JsBridge {
         @JavascriptInterface
         fun onToken(token: String?) {
-            runOnUiThread { handleCredential(token) }
+            mainHandler.post { handleCredential(token) }
         }
 
         @JavascriptInterface
         fun onWebProbe(code: Int, body: String?) {
-            runOnUiThread {
+            mainHandler.post {
                 webProbeCode = code
                 webProbeBody = body?.take(120) ?: ""
             }
@@ -125,16 +171,16 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun captureCredential() {
-        if (done) return
+        if (done || verifying) return
         // 先跑页面内同源探测（会话有效性 ground truth），再抓本地凭证
-        binding.webview.evaluateJavascript(WEB_PROBE_JS, null)
-        binding.webview.postDelayed({
-            binding.webview.evaluateJavascript(EXTRACT_JS, null)
+        webview.evaluateJavascript(WEB_PROBE_JS, null)
+        webview.postDelayed({
+            webview.evaluateJavascript(EXTRACT_JS, null)
         }, 1200)
     }
 
     private fun handleCredential(token: String?) {
-        if (done) return
+        if (done || verifying) return
         val jwt = token?.trim()?.takeIf { it.isNotBlank() }
         val cookie = collectCookies()
         if (jwt == null && cookie == null) {
@@ -152,8 +198,9 @@ class LoginActivity : AppCompatActivity() {
 
     /** 双通道验证：App 侧接口实测；失败时结合浏览器内探测结果给结论。 */
     private fun verifyAsync(acc: Account) {
-        binding.tvStatus.text = getString(R.string.login_status_verifying)
-        lifecycleScope.launch {
+        verifying = true
+        status = context.getString(R.string.login_status_verifying)
+        scope.launch {
             val result = withContext(Dispatchers.IO) {
                 WorkBuddyClient.checkIn(acc, checkOnly = true)
             }
@@ -165,26 +212,31 @@ class LoginActivity : AppCompatActivity() {
                 mainHandler.removeCallbacks(captureRunnable)
                 acc.lastResult = result.message
                 acc.lastRunAt = System.currentTimeMillis()
-                store.upsert(acc)
+                persistCredential(acc)
                 Toast.makeText(
-                    this@LoginActivity,
-                    getString(R.string.login_ok, credentialType(acc), acc.label, result.message),
+                    context,
+                    context.getString(
+                        R.string.login_ok,
+                        credentialType(acc),
+                        acc.label,
+                        result.message
+                    ),
                     Toast.LENGTH_LONG
                 ).show()
-                finish()
+                onDone()
             } else if (webOk) {
                 // 浏览器里会话有效、App 侧不通：如实保存并说明，便于排查
                 done = true
                 mainHandler.removeCallbacks(captureRunnable)
                 acc.lastResult = "浏览器会话有效；App 侧验证未通过（${result.message}）"
                 acc.lastRunAt = System.currentTimeMillis()
-                store.upsert(acc)
+                persistCredential(acc)
                 Toast.makeText(
-                    this@LoginActivity,
-                    getString(R.string.login_web_only, result.message),
+                    context,
+                    context.getString(R.string.login_web_only, result.message),
                     Toast.LENGTH_LONG
                 ).show()
-                finish()
+                onDone()
             } else {
                 acc.lastResult = result.message
                 retryOrFail("${result.message}｜浏览器内探测：${probeText()}")
@@ -199,25 +251,51 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun retryOrFail(reason: String) {
+        verifying = false
         attempts++
         if (loggedIn && attempts < MAX_ATTEMPTS) {
-            binding.tvStatus.text = getString(R.string.login_status_retry, attempts, reason)
+            status = context.getString(R.string.login_status_retry, attempts, reason)
             mainHandler.postDelayed(captureRunnable, 6000)
         } else {
             done = true
             mainHandler.removeCallbacks(captureRunnable)
             Toast.makeText(
-                this@LoginActivity,
-                getString(R.string.login_verify_fail, reason),
+                context,
+                context.getString(R.string.login_verify_fail, reason),
                 Toast.LENGTH_LONG
             ).show()
-            finish()
+            onDone()
         }
+    }
+
+    /**
+     * 凭证去重落库：同 token 或同会话 Cookie 视为同一账号，
+     * 已存在则只更新凭证，绝不新增重复行。
+     */
+    private fun persistCredential(acc: Account) {
+        val existing = store.loadAll().firstOrNull {
+            (it.token.isNotBlank() && it.token == acc.token) ||
+                (!it.sessionCookie.isNullOrBlank() && it.sessionCookie == acc.sessionCookie)
+        }
+        if (existing == null) {
+            store.upsert(acc)
+            return
+        }
+        store.upsert(
+            existing.copy(
+                token = acc.token.ifBlank { existing.token },
+                sessionCookie = if (acc.sessionCookie.isNullOrBlank()) existing.sessionCookie
+                else acc.sessionCookie,
+                lastResult = acc.lastResult,
+                lastRunAt = acc.lastRunAt,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
 
     /** 新账号自动命名（可重名避让），稍后可在列表里点击修改备注。 */
     private fun nextLabel(): String {
-        val base = getString(R.string.login_default_label)
+        val base = context.getString(R.string.login_default_label)
         val used = store.loadAll().map { it.label }.toSet()
         var n = 1
         var name = "$base$n"
@@ -255,12 +333,6 @@ class LoginActivity : AppCompatActivity() {
         }
         return if (map.isEmpty()) null
         else map.entries.joinToString("; ") { "${it.key}=${it.value}" }
-    }
-
-    override fun onDestroy() {
-        mainHandler.removeCallbacks(captureRunnable)
-        binding.webview.destroy()
-        super.onDestroy()
     }
 
     companion object {
@@ -330,12 +402,12 @@ class LoginActivity : AppCompatActivity() {
                       if (!db.name) { if (--pending === 0) done(); return; }
                       var open = indexedDB.open(db.name);
                       open.onsuccess = function() {
-                        var d = open.result;
-                        var names = Array.prototype.slice.call(d.objectStoreNames);
-                        if (!names.length) { d.close(); if (--pending === 0) done(); return; }
-                        var tx = d.transaction(names, 'readonly');
-                        names.forEach(function(n) {
-                          var r = tx.objectStore(n).getAll();
+                        var db = open.result;
+                        var names = Array.prototype.slice.call(db.objectStoreNames);
+                        if (!names.length) { db.close(); if (--pending === 0) done(); return; }
+                        var tx = db.transaction(names, 'readonly');
+                        names.forEach(function(name) {
+                          var r = tx.objectStore(name).getAll();
                           r.onsuccess = function() {
                             (r.result || []).forEach(function(val) {
                               var m = JSON.stringify(val).match(re);
@@ -343,8 +415,8 @@ class LoginActivity : AppCompatActivity() {
                             });
                           };
                         });
-                        tx.oncomplete = function() { d.close(); if (--pending === 0) done(); };
-                        tx.onerror = function() { d.close(); if (--pending === 0) done(); };
+                        tx.oncomplete = function() { db.close(); if (--pending === 0) done(); };
+                        tx.onerror = function() { db.close(); if (--pending === 0) done(); };
                       };
                       open.onerror = function() { if (--pending === 0) done(); };
                     });

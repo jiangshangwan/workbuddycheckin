@@ -34,7 +34,9 @@ object WorkBuddyClient {
         val message: String,
         val points: String? = null,
         val balance: String? = null,
-        val streakDays: String? = null
+        val streakDays: String? = null,
+        /** 服务端确认今日是否已签（仅状态查询/幂等回查时非空） */
+        val todayCheckedIn: Boolean? = null
     )
 
     data class TravelResult(
@@ -50,6 +52,12 @@ object WorkBuddyClient {
 
     const val STATUS_PATH = "/billing/meter/checkin-activity-status"
     const val CHECKIN_PATH = "/billing/meter/daily-checkin"
+
+    /** 真实可用余额接口（多资源包剩余量求和） */
+    val RESOURCE_PATHS = listOf(
+        "/billing/meter/get-user-resource-summary",
+        "/billing/meter/get-user-resource"
+    )
 
     const val TRAVEL_BASE = "https://www.workbuddy.cn"
     const val TRAVEL_STATUS_PATH = "/activity/growth/buddy/travel/status"
@@ -187,6 +195,62 @@ object WorkBuddyClient {
         return null
     }
 
+    /**
+     * 账户真实可用余额 = 各资源包剩余量求和（get-user-resource-summary / get-user-resource）。
+     * 口径与官方「套餐与用量」页一致；拿不到时返回 null（不拿活动累计冒充）。
+     */
+    fun queryResourceBalance(account: Account): String? {
+        val base = resolveBase(account) ?: return null
+        for (path in RESOURCE_PATHS) {
+            val r = try {
+                call(base, path, account.token, cookie = account.sessionCookie)
+            } catch (_: Exception) {
+                continue
+            }
+            if (r.httpCode !in 200..299) continue
+            val sum = sumRemaining(r.json) ?: continue
+            return formatAmount(sum)
+        }
+        return null
+    }
+
+    /** 汇总节点里 resources[] / Packages[] 的剩余量；兼容 data / data.data / result 嵌套。 */
+    private fun sumRemaining(body: JSONObject?): Double? {
+        if (body == null) return null
+        val nodes = mutableListOf<JSONObject>()
+        nodes.add(body)
+        body.optJSONObject("data")?.let { nodes.add(it) }
+        body.optJSONObject("result")?.let { nodes.add(it) }
+        body.optJSONObject("data")?.optJSONObject("data")?.let { nodes.add(it) }
+        body.optJSONObject("data")?.optJSONObject("result")?.let { nodes.add(it) }
+        for (node in nodes) {
+            for (arrKey in listOf("resources", "Packages", "packages")) {
+                val arr = node.optJSONArray(arrKey) ?: continue
+                var sum = 0.0
+                var found = false
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val v = o.opt("remaining") ?: o.opt("CycleRemainCapacity")
+                        ?: o.opt("RemainCapacity") ?: o.opt("remain_capacity")
+                    if (v is Number) {
+                        sum += v.toDouble()
+                        found = true
+                    }
+                }
+                if (found) return sum
+            }
+            for (k in listOf("TotalCredits", "total_remaining", "remaining", "remain_capacity")) {
+                val v = node.opt(k)
+                if (v is Number) return v.toDouble()
+            }
+        }
+        return null
+    }
+
+    private fun formatAmount(v: Double): String =
+        if (v % 1.0 == 0.0 && !v.isInfinite() && !v.isNaN()) v.toLong().toString()
+        else String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+
     private fun firstField(vararg objs: JSONObject?, keys: List<String>): String? {
         for (o in objs) {
             if (o == null) continue
@@ -231,10 +295,22 @@ object WorkBuddyClient {
 
         if (checkOnly) {
             val txt = if (probe.todaySigned) "今日已签" else "今日未签"
-            return CheckinResult(CheckState.CHECK_ONLY, "状态查询成功（$txt）", balance = balance, streakDays = streak)
+            return CheckinResult(
+                CheckState.CHECK_ONLY,
+                "状态查询成功（$txt）",
+                balance = balance,
+                streakDays = streak,
+                todayCheckedIn = probe.todaySigned
+            )
         }
         if (probe.todaySigned) {
-            return CheckinResult(CheckState.ALREADY, "今日已签到，跳过领取", balance = balance, streakDays = streak)
+            return CheckinResult(
+                CheckState.ALREADY,
+                "今日已签到，跳过领取",
+                balance = balance,
+                streakDays = streak,
+                todayCheckedIn = true
+            )
         }
 
         val r = try {
@@ -253,7 +329,12 @@ object WorkBuddyClient {
             Thread.sleep(2000)
             val v = probeStatus(base, account)
             return if (v.ok && v.todaySigned) {
-                CheckinResult(CheckState.ALREADY, "今日已签到（服务端幂等返回，已回查确认）", balance = extractBalance(v.body))
+                CheckinResult(
+                    CheckState.ALREADY,
+                    "今日已签到（服务端幂等返回，已回查确认）",
+                    balance = extractBalance(v.body),
+                    todayCheckedIn = true
+                )
             } else {
                 CheckinResult(
                     CheckState.FAILED,
@@ -272,7 +353,14 @@ object WorkBuddyClient {
                 if (credit != null) append("，+$credit 积分")
                 if (streak2 != null) append("，连续第 $streak2 天")
             }
-            return CheckinResult(CheckState.SIGNED, text, points = credit, balance = bal, streakDays = streak2)
+            return CheckinResult(
+                CheckState.SIGNED,
+                text,
+                points = credit,
+                balance = bal,
+                streakDays = streak2,
+                todayCheckedIn = true
+            )
         }
 
         if (r.httpCode == 401 || r.httpCode == 403) {

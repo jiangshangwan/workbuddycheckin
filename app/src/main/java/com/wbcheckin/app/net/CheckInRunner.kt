@@ -51,9 +51,11 @@ object CheckInRunner {
             targets.map { acc ->
                 async {
                     semaphore.withPermit {
-                        val (msg, nextMs) = runOne(acc, travel, travelOnly, checkOnly)
-                        acc.lastResult = msg
-                        acc.lastRunAt = System.currentTimeMillis()
+                        val (msg, nextMs) = runOne(context, acc, travel, travelOnly, checkOnly)
+                        if (!checkOnly) {
+                            acc.lastResult = msg
+                            acc.lastRunAt = System.currentTimeMillis()
+                        }
                         acc to nextMs
                     }
                 }
@@ -79,22 +81,42 @@ object CheckInRunner {
         }
         val detail = results.joinToString("\n") { "${it.first.label.ifBlank { it.first.domain }}：${it.first.lastResult}" }
 
-        LogStore(context).append("[$timeStr] $summary", detail)
+        // 数据同步（checkOnly）不写日志、不打扰；真正的运行才记账
+        if (!checkOnly) {
+            LogStore(context).append("[$timeStr] $summary", detail)
 
-        if (notify) {
-            val title = if (failCount > 0) "WorkBuddy 签到：$failCount 个账号失败"
-            else "WorkBuddy 签到完成"
-            Notifier.notify(context, title, detail)
+            if (notify) {
+                val title = if (failCount > 0) "WorkBuddy 签到：$failCount 个账号失败"
+                else "WorkBuddy 签到完成"
+                Notifier.notify(context, title, detail)
+            }
         }
         summary
     }
 
-    private fun runOne(acc: Account, travel: Boolean, travelOnly: Boolean, checkOnly: Boolean): Pair<String, Long?> {
+    private fun runOne(
+        context: Context,
+        acc: Account,
+        travel: Boolean,
+        travelOnly: Boolean,
+        checkOnly: Boolean
+    ): Pair<String, Long?> {
         val parts = mutableListOf<String>()
         var nextMs: Long? = null
         if (!travelOnly) {
             val r = WorkBuddyClient.checkIn(acc, checkOnly)
             parts.add(r.message)
+            // 看板数据回写：剩余可用积分（资源包剩余量求和）/ 连续天数 / 签到日历
+            WorkBuddyClient.queryResourceBalance(acc)?.let { acc.balance = it }
+            r.streakDays?.let { acc.streakDays = it }
+            val checkedToday = r.todayCheckedIn == true ||
+                r.state == WorkBuddyClient.CheckState.SIGNED ||
+                r.state == WorkBuddyClient.CheckState.ALREADY
+            if (checkedToday) {
+                val today = com.wbcheckin.app.data.CheckinStore.today()
+                acc.lastCheckinDate = today
+                com.wbcheckin.app.data.CheckinStore(context).markChecked(today, acc.id)
+            }
         }
         if (travel && !checkOnly) {
             val t = WorkBuddyClient.travelAuto(acc)
