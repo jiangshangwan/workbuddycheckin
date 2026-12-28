@@ -7,6 +7,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.concurrent.TimeUnit
 
 /**
@@ -15,6 +17,11 @@ import java.util.concurrent.TimeUnit
  * 签到（base 通常为 https://<domain>/v2，网页会话可能是不带 /v2 的变体，自动探测）：
  *   POST /billing/meter/checkin-activity-status   状态查询（data.today_checked_in / streak_days / total_credits）
  *   POST /billing/meter/daily-checkin             领取每日签到（code=0 成功；code=10001 或 msg 含「已签到」为幂等）
+ *
+ * 积分余额（口径 = 官网「套餐与积分」页「剩余可用积分」）：
+ *   POST /billing/meter/get-user-resource-summary   data.TotalCredits（网页域名下不带 /v2）
+ *   POST /billing/meter/get-user-resource           data.Response.Data.Accounts[].CycleCapacityRemainPrecise
+ *   注意：checkin-activity-status 里的 total_credits 是活动累计口径，不是余额。
  *
  * 派小猫旅行（base 固定 https://www.workbuddy.cn，路径【不带】/v2，带了必 404）：
  *   GET  /activity/growth/buddy/travel/status
@@ -33,7 +40,6 @@ object WorkBuddyClient {
         val state: CheckState,
         val message: String,
         val points: String? = null,
-        val balance: String? = null,
         val streakDays: String? = null,
         /** 服务端确认今日是否已签（仅状态查询/幂等回查时非空） */
         val todayCheckedIn: Boolean? = null
@@ -43,7 +49,13 @@ object WorkBuddyClient {
         val message: String,
         val state: String? = null,
         /** 距到达还有多少毫秒（traveling 时非空，用于定时自动领奖） */
-        val nextArriveMs: Long? = null
+        val nextArriveMs: Long? = null,
+        /** 当前/目标地点名称（旅行中为目的地，到达后为所在地） */
+        val location: String? = null,
+        /** 预计到达的本地毫秒时间戳（traveling 时非空，给看板倒计时用） */
+        val etaAt: Long? = null,
+        /** 今日派遣次数是否已达上限（state=idle 时用来区分「可派」和「已派满」） */
+        val dailyLimited: Boolean = false
     )
 
     private data class ApiResponse(val httpCode: Int, val json: JSONObject?)
@@ -53,11 +65,13 @@ object WorkBuddyClient {
     const val STATUS_PATH = "/billing/meter/checkin-activity-status"
     const val CHECKIN_PATH = "/billing/meter/daily-checkin"
 
-    /** 真实可用余额接口（多资源包剩余量求和） */
-    val RESOURCE_PATHS = listOf(
-        "/billing/meter/get-user-resource-summary",
-        "/billing/meter/get-user-resource"
-    )
+    /**
+     * 积分余额接口（口径 = 官网「套餐与积分」页的「剩余可用积分」）。
+     * 网页域名（www.workbuddy.cn）下这两条路径【不带】/v2，带了会 404/401；
+     * 客户端域名（copilot.tencent.com）则走 /v2。两种前缀都会试。
+     */
+    const val RESOURCE_SUMMARY_PATH = "/billing/meter/get-user-resource-summary"
+    const val RESOURCE_DETAIL_PATH = "/billing/meter/get-user-resource"
 
     const val TRAVEL_BASE = "https://www.workbuddy.cn"
     const val TRAVEL_STATUS_PATH = "/activity/growth/buddy/travel/status"
@@ -178,78 +192,129 @@ object WorkBuddyClient {
         }
     }
 
-    /** 尽力提取积分余额（不同版本字段名不统一）。 */
-    private fun extractBalance(body: JSONObject?): String? {
-        if (body == null) return null
-        val nodes = mutableListOf<JSONObject>()
-        nodes.add(body)
-        body.optJSONObject("data")?.let { nodes.add(it) }
-        body.optJSONObject("result")?.let { nodes.add(it) }
-        body.optJSONObject("data")?.optJSONObject("result")?.let { nodes.add(it) }
-        for (node in nodes) {
-            for (k in BALANCE_KEYS) {
-                val v = node.opt(k)
-                if (v is Number) return v.toString()
-            }
-        }
-        return null
-    }
+    /** 最近一次余额查询的探测摘要（取不到余额时用于报错文案）。 */
+    @Volatile
+    var lastBalanceProbe: String = ""
 
     /**
-     * 账户真实可用余额 = 各资源包剩余量求和（get-user-resource-summary / get-user-resource）。
-     * 口径与官方「套餐与用量」页一致；拿不到时返回 null（不拿活动累计冒充）。
+     * 账号「剩余可用积分」——只统计未过期、未用完的积分，口径与官网「套餐与积分」页一致：
+     *   POST /billing/meter/get-user-resource-summary → data.TotalCredits（字符串，可能几十位小数）
+     * 取不到 TotalCredits 时退回逐笔明细求和：
+     *   POST /billing/meter/get-user-resource → data.Response.Data.Accounts[].CycleCapacityRemainPrecise
+     *
+     * 注意：签到状态接口里的 total_credits 是「活动累计」口径，不是余额，这里绝不拿它冒充。
+     * 全部失败返回 null（界面显示「—」），不会保留旧值。
      */
     fun queryResourceBalance(account: Account): String? {
-        val base = resolveBase(account) ?: return null
-        for (path in RESOURCE_PATHS) {
-            val r = try {
-                call(base, path, account.token, cookie = account.sessionCookie)
-            } catch (_: Exception) {
-                continue
+        val bases = balanceBases(account)
+        val codes = mutableListOf<String>()
+        for (path in listOf(RESOURCE_SUMMARY_PATH, RESOURCE_DETAIL_PATH)) {
+            for (base in bases) {
+                val r = try {
+                    call(base, path, account.token, cookie = account.sessionCookie)
+                } catch (_: Exception) {
+                    codes.add("$base$path=-1")
+                    continue
+                }
+                codes.add("$base$path=${r.httpCode}")
+                if (r.httpCode !in 200..299 || r.json == null) continue
+                val v = if (path == RESOURCE_SUMMARY_PATH) {
+                    totalCreditsOf(r.json)
+                } else {
+                    remainingOfDetail(r.json)
+                }
+                if (v != null) {
+                    lastBalanceProbe = "命中 $base$path"
+                    return formatAmount(v)
+                }
             }
-            if (r.httpCode !in 200..299) continue
-            val sum = sumRemaining(r.json) ?: continue
-            return formatAmount(sum)
         }
+        lastBalanceProbe = "均未取到余额：${codes.joinToString(",")}"
         return null
     }
 
-    /** 汇总节点里 resources[] / Packages[] 的剩余量；兼容 data / data.data / result 嵌套。 */
-    private fun sumRemaining(body: JSONObject?): Double? {
-        if (body == null) return null
+    /** 余额接口的 base 候选：先网页域名（不带 /v2），再 /v2 变体。 */
+    private fun balanceBases(account: Account): List<String> {
+        val ordered = LinkedHashSet<String>()
+        account.apiBase?.removeSuffix("/v2")?.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        val hosts = (listOf(account.domain) + FALLBACK_DOMAINS)
+            .map { it.trim().removePrefix("https://").removePrefix("http://").trimEnd('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
+        for (h in hosts) {
+            ordered.add("https://$h")
+            ordered.add("https://$h/v2")
+        }
+        return ordered.toList()
+    }
+
+    /** 汇总节点：body / data / data.data / data.result / data.Response.Data / result。 */
+    private fun jsonNodes(body: JSONObject?): List<JSONObject> {
+        if (body == null) return emptyList()
         val nodes = mutableListOf<JSONObject>()
         nodes.add(body)
-        body.optJSONObject("data")?.let { nodes.add(it) }
+        body.optJSONObject("data")?.let { data ->
+            nodes.add(data)
+            data.optJSONObject("data")?.let { nodes.add(it) }
+            data.optJSONObject("result")?.let { nodes.add(it) }
+            data.optJSONObject("Response")?.optJSONObject("Data")?.let { nodes.add(it) }
+        }
         body.optJSONObject("result")?.let { nodes.add(it) }
-        body.optJSONObject("data")?.optJSONObject("data")?.let { nodes.add(it) }
-        body.optJSONObject("data")?.optJSONObject("result")?.let { nodes.add(it) }
+        return nodes
+    }
+
+    /** 金额字段既可能是数字也可能是字符串（官方返回是带长小数的字符串）。 */
+    private fun decimal(v: Any?): BigDecimal? = when (v) {
+        is Number -> v.toString().toBigDecimalOrNull()
+        is String -> v.trim().toBigDecimalOrNull()
+        else -> null
+    }
+
+    /** data.TotalCredits = 剩余可用积分；缺失时用 CreditGroups[] 各类剩余求和兜底。 */
+    private fun totalCreditsOf(body: JSONObject?): BigDecimal? {
+        val nodes = jsonNodes(body)
         for (node in nodes) {
-            for (arrKey in listOf("resources", "Packages", "packages")) {
-                val arr = node.optJSONArray(arrKey) ?: continue
-                var sum = 0.0
-                var found = false
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val v = o.opt("remaining") ?: o.opt("CycleRemainCapacity")
-                        ?: o.opt("RemainCapacity") ?: o.opt("remain_capacity")
-                    if (v is Number) {
-                        sum += v.toDouble()
-                        found = true
-                    }
-                }
-                if (found) return sum
+            for (k in listOf("TotalCredits", "totalCredits")) {
+                decimal(node.opt(k))?.let { return it }
             }
-            for (k in listOf("TotalCredits", "total_remaining", "remaining", "remain_capacity")) {
-                val v = node.opt(k)
-                if (v is Number) return v.toDouble()
+        }
+        for (node in nodes) {
+            val groups = node.optJSONArray("CreditGroups") ?: continue
+            var sum = BigDecimal.ZERO
+            var found = false
+            for (i in 0 until groups.length()) {
+                val o = groups.optJSONObject(i) ?: continue
+                val v = GROUP_REMAIN_KEYS.firstNotNullOfOrNull { decimal(o.opt(it)) } ?: continue
+                sum += v
+                found = true
             }
+            if (found) return sum
         }
         return null
     }
 
-    private fun formatAmount(v: Double): String =
-        if (v % 1.0 == 0.0 && !v.isInfinite() && !v.isNaN()) v.toLong().toString()
-        else String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+    /** 逐笔明细 Accounts[] 剩余量求和（CycleCapacityRemainPrecise，回退 CycleCapacityRemain）。 */
+    private fun remainingOfDetail(body: JSONObject?): BigDecimal? {
+        for (node in jsonNodes(body)) {
+            val accounts = node.optJSONArray("Accounts") ?: continue
+            var sum = BigDecimal.ZERO
+            var found = false
+            for (i in 0 until accounts.length()) {
+                val o = accounts.optJSONObject(i) ?: continue
+                val v = decimal(o.opt("CycleCapacityRemainPrecise"))
+                    ?: decimal(o.opt("CycleCapacityRemain"))
+                    ?: continue
+                sum += v
+                found = true
+            }
+            if (found) return sum
+        }
+        return null
+    }
+
+    /** 保留两位小数并去掉末尾 0：1810.2299999999 → 1810.23，1810.00 → 1810。 */
+    private fun formatAmount(v: BigDecimal): String =
+        v.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
     private fun firstField(vararg objs: JSONObject?, keys: List<String>): String? {
         for (o in objs) {
@@ -290,7 +355,6 @@ object WorkBuddyClient {
         }
 
         val body = probe.body
-        val balance = extractBalance(body)
         val streak = firstField(body?.optJSONObject("data"), keys = listOf("streak_days"))
 
         if (checkOnly) {
@@ -298,7 +362,6 @@ object WorkBuddyClient {
             return CheckinResult(
                 CheckState.CHECK_ONLY,
                 "状态查询成功（$txt）",
-                balance = balance,
                 streakDays = streak,
                 todayCheckedIn = probe.todaySigned
             )
@@ -307,7 +370,6 @@ object WorkBuddyClient {
             return CheckinResult(
                 CheckState.ALREADY,
                 "今日已签到，跳过领取",
-                balance = balance,
                 streakDays = streak,
                 todayCheckedIn = true
             )
@@ -332,7 +394,6 @@ object WorkBuddyClient {
                 CheckinResult(
                     CheckState.ALREADY,
                     "今日已签到（服务端幂等返回，已回查确认）",
-                    balance = extractBalance(v.body),
                     todayCheckedIn = true
                 )
             } else {
@@ -347,7 +408,6 @@ object WorkBuddyClient {
             val data = b.optJSONObject("data")
             val credit = firstField(b, data, keys = listOf("credit", "daily_credit", "today_credit"))
             val streak2 = firstField(b, data, keys = listOf("streak_days"))
-            val bal = extractBalance(b) ?: balance
             val text = buildString {
                 append("签到成功")
                 if (credit != null) append("，+$credit 积分")
@@ -357,7 +417,6 @@ object WorkBuddyClient {
                 CheckState.SIGNED,
                 text,
                 points = credit,
-                balance = bal,
                 streakDays = streak2,
                 todayCheckedIn = true
             )
@@ -421,8 +480,9 @@ object WorkBuddyClient {
         }
 
         val state = status.optString("state")
+        val dailyLimited = status.optBoolean("daily_limit_reached", false)
         val stateText = when (state) {
-            "idle" -> "空闲(可派遣)"
+            "idle" -> if (dailyLimited) "空闲(今日已派满)" else "空闲(可派遣)"
             "traveling" -> "旅行中"
             "arrived" -> "已到达待领取"
             else -> state.ifBlank { "未知" }
@@ -437,7 +497,14 @@ object WorkBuddyClient {
             "，到达剩余 ${fmtDuration(nextArriveMs)}"
         } else ""
         val tail = "旅行状态：$stateText${if (locName.isNotBlank()) " @ $locName" else ""}$remain"
-        return TravelResult((logs + tail).joinToString("；"), state, nextArriveMs)
+        return TravelResult(
+            message = (logs + tail).joinToString("；"),
+            state = state,
+            nextArriveMs = nextArriveMs,
+            location = locName.ifBlank { null },
+            etaAt = nextArriveMs?.let { System.currentTimeMillis() + it },
+            dailyLimited = dailyLimited
+        )
     }
 
     private fun travelClaim(account: Account): String {
@@ -500,10 +567,14 @@ object WorkBuddyClient {
         return if (h > 0) "${h} 小时 ${m} 分" else "${m} 分钟"
     }
 
-    private val BALANCE_KEYS = listOf(
-        "total_credits", "total_credit", "total_credit_balance", "credits",
-        "total_points", "points_balance", "credit_balance", "balance",
-        "remain_credit", "remain_credits", "remain", "score",
-        "integral", "totalCredits", "totalCredit", "pointsBalance"
+    /**
+     * 余额分组里表示「剩余」的字段名（summary 的 CreditGroups[]：
+     * plan_base / plan_bonus / addon / benefit 四类，各类取值字段版本间不统一）。
+     * 只认语义为剩余的键，绝不能落到组里的「总量 / 累计」字段。
+     */
+    private val GROUP_REMAIN_KEYS = listOf(
+        "RemainCredits", "RemainCredit", "RemainCreditsPrecise",
+        "CycleCapacityRemainPrecise", "CycleCapacityRemain",
+        "remain_credits", "remain_credit", "remain", "remaining"
     )
 }

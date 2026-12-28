@@ -6,6 +6,8 @@ import com.wbcheckin.app.data.CheckinStore
 import com.wbcheckin.app.data.LogStore
 import com.wbcheckin.app.prefs.Settings
 import com.wbcheckin.app.util.JwtUtil
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,13 +38,30 @@ data class Dashboard(
     val consecutiveDays: Int,
     /** 累计签到天数 */
     val totalCheckinDays: Int,
-    /** 每个账号积分（按启用 + 积分降序） */
+    /** 每个账号剩余可用积分（按启用 + 积分降序） */
     val scores: List<AccountScore>,
-    /** 积分合计 */
-    val totalBalance: Long,
+    /** 剩余可用积分合计（字符串，已收敛到两位小数内） */
+    val totalBalance: String,
+    /** 每个账号的派小猫旅行状态（首页看板） */
+    val travels: List<TravelInfo>,
     val recentLogs: List<LogStore.Entry>,
     val autoEnabled: Boolean,
     val nextRunText: String
+)
+
+/** 单账号派小猫旅行状态。 */
+data class TravelInfo(
+    val id: String,
+    val label: String,
+    /** idle / traveling / arrived，未同步过为 null */
+    val state: String?,
+    val location: String?,
+    /** 预计到达的本地时间戳 */
+    val etaAt: Long?,
+    /** 今日派遣次数是否已用完 */
+    val dailyLimited: Boolean,
+    val updatedAt: Long,
+    val enabled: Boolean
 )
 
 object Stats {
@@ -78,7 +97,7 @@ object Stats {
                 exp - now < 7 * DAY_MS -> expiring++
             }
 
-            if (acc.lastResult.contains("旅行中")) traveling++
+            if (acc.travelState == "traveling" || acc.lastResult.contains("旅行中")) traveling++
 
             if (acc.enabled) {
                 if (acc.lastRunAt >= todayStart) {
@@ -103,11 +122,33 @@ object Stats {
                 )
             }
             .sortedWith(
-                compareByDescending<AccountScore> { it.balance?.toLongOrNull() ?: -1L }
-                    .thenBy { it.label }
+                compareByDescending<AccountScore> {
+                    it.balance?.toBigDecimalOrNull() ?: BigDecimal.valueOf(-1)
+                }.thenBy { it.label }
             )
 
-        val totalBalance = accounts.sumOf { it.balance?.toLongOrNull() ?: 0L }
+        // 余额可能有小数（套餐积分剩 42.22 之类），合计用 BigDecimal 累加后再收敛
+        val totalBalance = accounts
+            .mapNotNull { it.balance?.toBigDecimalOrNull() }
+            .fold(BigDecimal.ZERO) { sum, v -> sum + v }
+            .setScale(2, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+
+        val travels = accounts
+            .map {
+                TravelInfo(
+                    id = it.id,
+                    label = it.label.ifBlank { it.domain },
+                    state = it.travelState,
+                    location = it.travelLocation,
+                    etaAt = it.travelEtaAt,
+                    dailyLimited = it.travelDailyLimited,
+                    updatedAt = it.travelUpdatedAt,
+                    enabled = it.enabled
+                )
+            }
+            .sortedWith(compareByDescending<TravelInfo> { it.enabled }.thenBy { it.label })
 
         return Dashboard(
             totalAccounts = accounts.size,
@@ -123,6 +164,7 @@ object Stats {
             totalCheckinDays = calendar.totalDays(),
             scores = scores,
             totalBalance = totalBalance,
+            travels = travels,
             recentLogs = logs.take(5),
             autoEnabled = settings.autoEnabled,
             nextRunText = if (settings.autoEnabled) {
