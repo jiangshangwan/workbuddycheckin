@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +36,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -54,7 +57,7 @@ fun HomeScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 110.dp)
+            .padding(bottom = 132.dp)
     ) {
         val hour = SimpleDateFormat("H", Locale.getDefault()).format(Date()).toIntOrNull() ?: 9
         val greeting = when {
@@ -96,73 +99,39 @@ fun HomeScreen(
             ) { onRun(true, true) }
         }
 
-        // ---------- 签到日历 ----------
+        // ---------- 签到日历（只看一周） ----------
         AppCard(Modifier.padding(top = 14.dp)) {
-            var monthOffset by remember { mutableIntStateOf(0) }
-            val cal = remember(monthOffset) {
-                Calendar.getInstance().apply {
-                    add(Calendar.MONTH, monthOffset)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                }
-            }
-            val year = cal.get(Calendar.YEAR)
-            val month = cal.get(Calendar.MONTH) // 0-based
-            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-            val lead = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7 // 周一起始的前置空格
-
+            var weekOffset by remember { mutableIntStateOf(0) }
+            val weekDays = remember(weekOffset) { buildWeek(weekOffset) }
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     H2("签到日历")
                     Spacer(Modifier.weight(1f))
-                    MonthBtn("‹") { monthOffset-- }
-                    Text13(
-                        text = "%d年%d月".format(year, month + 1),
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        color = WBColors.textPrimary()
-                    )
-                    MonthBtn("›", enabled = monthOffset < 0) { monthOffset++ }
+                    MonthBtn("‹") { weekOffset-- }
+                    MonthBtn("›", enabled = weekOffset < 0) { weekOffset++ }
                 }
+                Text13(
+                    text = weekLabel(weekDays, weekOffset),
+                    modifier = Modifier.padding(top = 4.dp)
+                )
 
-                // 星期表头
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(top = 12.dp)
                 ) {
-                    listOf("一", "二", "三", "四", "五", "六", "日").forEach {
-                        Box(
-                            Modifier.size(38.dp),
-                            contentAlignment = Alignment.Center
+                    weekDays.forEach { d ->
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text13(text = it, color = WBColors.textSecondary())
-                        }
-                    }
-                }
-
-                // 日期格子
-                val today = Calendar.getInstance()
-                val isCurrentMonth = monthOffset == 0
-                val totalCells = ((lead + daysInMonth + 6) / 7) * 7
-                for (row in 0 until totalCells / 7) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        for (col in 0 until 7) {
-                            val idx = row * 7 + col
-                            val day = idx - lead + 1
-                            if (day in 1..daysInMonth) {
-                                val dateStr = "%04d%02d%02d".format(year, month + 1, day)
-                                val checked = dateStr in dashboard.checkedDates
-                                val isToday = isCurrentMonth &&
-                                    today.get(Calendar.YEAR) == year &&
-                                    today.get(Calendar.MONTH) == month &&
-                                    today.get(Calendar.DAY_OF_MONTH) == day
-                                DayCell(day = day, checked = checked, isToday = isToday)
-                            } else {
-                                Spacer(Modifier.size(38.dp))
-                            }
+                            Text13(text = d.weekLetter, color = WBColors.textSecondary())
+                            WeekCell(
+                                day = d.day,
+                                checked = d.date in dashboard.checkedDates,
+                                isToday = d.isToday,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
                         }
                     }
                 }
@@ -171,10 +140,10 @@ fun HomeScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp),
+                        .padding(top = 14.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    StatMini("本月", "${monthChecked(dashboard.checkedDates, year, month)} 天")
+                    StatMini("本周", "${weekDays.count { it.date in dashboard.checkedDates }} 天")
                     StatMini("连续", "${dashboard.consecutiveDays} 天")
                     StatMini("累计", "${dashboard.totalCheckinDays} 天")
                 }
@@ -185,7 +154,7 @@ fun HomeScreen(
         AppCard(Modifier.padding(top = 10.dp)) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    H2("剩余积分")
+                    H2("剩余可用积分")
                     Spacer(Modifier.weight(1f))
                     BasicLink(if (refreshing) "刷新中…" else "刷新数据") {
                         if (!refreshing) onRefresh()
@@ -196,7 +165,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Text(
-                        text = "${dashboard.totalBalance}",
+                        text = dashboard.totalBalance,
                         color = WBColors.accent(),
                         fontSize = 34.sp,
                         fontWeight = FontWeight.Bold
@@ -261,6 +230,58 @@ fun HomeScreen(
             }
         }
 
+        // ---------- 派小猫旅行看板 ----------
+        AppCard(Modifier.padding(top = 10.dp)) {
+            // 每 20 秒刷一次时间，让「剩余 xx」倒计时自己走
+            var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(dashboard.travels) {
+                while (true) {
+                    nowMs = System.currentTimeMillis()
+                    delay(20_000)
+                }
+            }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    H2("派小猫旅行")
+                    Spacer(Modifier.weight(1f))
+                    BasicLink(if (refreshing) "刷新中…" else "刷新状态") {
+                        if (!refreshing) onRefresh()
+                    }
+                }
+
+                val travelingCounts = dashboard.travels.count { it.state == "traveling" }
+                val arrivedCounts = dashboard.travels.count { it.state == "arrived" }
+                val limitedCounts = dashboard.travels.count {
+                    it.state == "idle" && it.dailyLimited
+                }
+                val idleCounts = dashboard.travels.count {
+                    it.state == "idle" && !it.dailyLimited
+                }
+                Text13(
+                    text = when {
+                        dashboard.travels.isEmpty() -> "还没有账号，登录后即可查看小猫旅行"
+                        travelingCounts + arrivedCounts + idleCounts + limitedCounts == 0 ->
+                            "尚未同步旅行状态，点右上角刷新"
+                        else -> buildString {
+                            append("旅行中 $travelingCounts")
+                            append(" · 待领取 $arrivedCounts")
+                            append(" · 可派 $idleCounts")
+                            append(" · 今日已派满 $limitedCounts")
+                        }
+                    },
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+
+                dashboard.travels.forEachIndexed { index, t ->
+                    TravelRow(
+                        travel = t,
+                        nowMs = nowMs,
+                        modifier = Modifier.padding(top = if (index == 0) 12.dp else 12.dp)
+                    )
+                }
+            }
+        }
+
         // ---------- 最近动态 ----------
         Row(
             Modifier.fillMaxWidth(),
@@ -298,10 +319,142 @@ fun HomeScreen(
     }
 }
 
-/** 某月签到天数。 */
-private fun monthChecked(dates: Set<String>, year: Int, month: Int): Int {
-    val prefix = "%04d%02d".format(year, month + 1)
-    return dates.count { it.startsWith(prefix) }
+/** 某周的一天。 */
+private data class WeekDay(
+    val date: String,
+    val day: Int,
+    val month: Int,
+    val weekLetter: String,
+    val isToday: Boolean
+)
+
+private val WEEK_LETTERS = listOf("一", "二", "三", "四", "五", "六", "日")
+
+/** 生成 offset 周（0 = 本周，-1 = 上周，1 = 下周）的 7 天，周一起始。 */
+private fun buildWeek(offset: Int): List<WeekDay> {
+    val today = Calendar.getInstance()
+    val start = (today.clone() as Calendar).apply {
+        val dow = get(Calendar.DAY_OF_WEEK) // 1 = 周日
+        val back = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+        add(Calendar.DAY_OF_YEAR, -back + offset * 7)
+    }
+    return (0 until 7).map { i ->
+        val c = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, i) }
+        WeekDay(
+            date = "%04d%02d%02d".format(
+                c.get(Calendar.YEAR),
+                c.get(Calendar.MONTH) + 1,
+                c.get(Calendar.DAY_OF_MONTH)
+            ),
+            day = c.get(Calendar.DAY_OF_MONTH),
+            month = c.get(Calendar.MONTH) + 1,
+            weekLetter = WEEK_LETTERS[i],
+            isToday = c.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
+                c.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
+        )
+    }
+}
+
+private fun weekLabel(days: List<WeekDay>, offset: Int): String {
+    val prefix = when (offset) {
+        0 -> "本周"
+        -1 -> "上周"
+        1 -> "下周"
+        else -> if (offset < 0) "${-offset} 周前" else "${offset} 周后"
+    }
+    val first = days.first()
+    val last = days.last()
+    return "$prefix · ${first.month}月${first.day}日 – ${last.month}月${last.day}日"
+}
+
+@Composable
+private fun WeekCell(day: Int, checked: Boolean, isToday: Boolean, modifier: Modifier = Modifier) {
+    val base = modifier
+        .size(36.dp)
+        .clip(CircleShape)
+    val cellModifier = when {
+        checked -> base.background(WBColors.accent())
+        isToday -> base.border(1.5.dp, WBColors.accent(), CircleShape)
+        else -> base.background(WBColors.textSecondary().copy(alpha = 0.08f))
+    }
+    Box(cellModifier, contentAlignment = Alignment.Center) {
+        Text(
+            text = "$day",
+            color = when {
+                checked -> Color.White
+                isToday -> WBColors.accent()
+                else -> WBColors.textPrimary()
+            },
+            fontSize = 13.sp,
+            fontWeight = if (checked || isToday) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+/** 一行小猫旅行状态。 */
+@Composable
+private fun TravelRow(travel: TravelInfo, nowMs: Long, modifier: Modifier = Modifier) {
+    val eta = travel.etaAt
+    val traveling = travel.state == "traveling" && eta != null && eta > nowMs
+    val arrived = travel.state == "arrived" || (travel.state == "traveling" && eta != null && eta <= nowMs)
+    val idle = travel.state == "idle"
+    val limited = idle && travel.dailyLimited
+    val color = when {
+        arrived -> WBColors.warn()
+        traveling -> WBColors.accent()
+        limited -> WBColors.warn()
+        idle -> WBColors.success()
+        else -> WBColors.textSecondary()
+    }
+    val chipText = when {
+        !travel.enabled -> "已停用"
+        arrived -> "待领取"
+        traveling -> "旅行中"
+        limited -> "今日已派满"
+        idle -> "可派遣"
+        else -> "未同步"
+    }
+    val detail = when {
+        !travel.enabled -> "账号已停用，不参与自动运行"
+        arrived -> "已到${travel.location?.let { "达 $it" } ?: "达"}，等待领取奖励"
+        traveling -> "前往 ${travel.location ?: "未知地点"} · " +
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(eta)) +
+            " 到达 · 剩余 ${remainText(eta - nowMs)}"
+        limited -> "今日派遣次数已用完，明天自动恢复"
+        idle -> "空闲可派遣，下次运行会自动派出"
+        else -> "尚未同步旅行状态"
+    }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(color.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "🐱", fontSize = 15.sp)
+        }
+        Column(
+            Modifier
+                .padding(start = 10.dp)
+                .weight(1f)
+        ) {
+            Text(
+                text = travel.label,
+                color = if (travel.enabled) WBColors.textPrimary() else WBColors.textSecondary(),
+                fontSize = 14.sp
+            )
+            Text13(text = detail, modifier = Modifier.padding(top = 2.dp))
+        }
+        Chip(text = chipText, color = color, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+private fun remainText(ms: Long): String {
+    val totalMin = ms / 60000
+    val h = totalMin / 60
+    val m = totalMin % 60
+    return if (h > 0) "${h}小时${m}分" else "${m}分钟"
 }
 
 @Composable
@@ -333,30 +486,6 @@ private fun StatMini(label: String, value: String) {
             fontWeight = FontWeight.Bold
         )
         Text13(" $label", Modifier.padding(bottom = 1.dp))
-    }
-}
-
-@Composable
-private fun DayCell(day: Int, checked: Boolean, isToday: Boolean) {
-    val base = Modifier
-        .size(38.dp)
-        .clip(CircleShape)
-    val modifier = when {
-        checked -> base.background(WBColors.accent())
-        isToday -> base.border(1.5.dp, WBColors.accent(), CircleShape)
-        else -> base
-    }
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Text(
-            text = "$day",
-            color = when {
-                checked -> Color.White
-                isToday -> WBColors.accent()
-                else -> WBColors.textPrimary()
-            },
-            fontSize = 13.sp,
-            fontWeight = if (checked || isToday) FontWeight.Bold else FontWeight.Normal
-        )
     }
 }
 

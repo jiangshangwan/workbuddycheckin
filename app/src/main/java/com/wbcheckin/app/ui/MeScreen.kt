@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wbcheckin.app.data.Account
@@ -54,7 +56,7 @@ fun MeScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 110.dp)
+            .padding(bottom = 132.dp)
     ) {
         H1("我的")
 
@@ -90,8 +92,8 @@ fun MeScreen(
                 onClick = { onEditAccount(acc) },
                 onLongPress = { onDeleteAccount(acc) }
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val name = acc.label.ifBlank { "账号" }
                         Box(
                             Modifier
@@ -112,13 +114,23 @@ fun MeScreen(
                                 .padding(start = 12.dp)
                                 .weight(1f)
                         ) {
-                            BodyText(name)
-                            Text13(
+                            Text(
+                                text = name,
+                                color = WBColors.textPrimary(),
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
                                 text = acc.domain + when {
                                     acc.token.isBlank() && !acc.sessionCookie.isNullOrBlank() -> " · 会话登录"
                                     else -> " · ${JwtUtil.mask(acc.token)}"
                                 },
-                                modifier = Modifier.padding(top = 2.dp)
+                                modifier = Modifier.padding(top = 2.dp),
+                                color = WBColors.textSecondary(),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         WBSwitch(
@@ -126,18 +138,29 @@ fun MeScreen(
                             onCheckedChange = { onToggleAccount(acc, it) }
                         )
                     }
-                    Row(
-                        Modifier.padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    val status = acc.lastResult.ifBlank { "尚未运行" }
+                    val color = when {
+                        status.contains("失败") || status.contains("异常") -> WBColors.error()
+                        status.contains("失效") || status.contains("过期") -> WBColors.warn()
+                        status.contains("成功") || status.contains("已签") -> WBColors.success()
+                        else -> WBColors.textSecondary()
+                    }
+                    Text(
+                        text = status.replace("\n", " "),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        color = color,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val status = acc.lastResult.ifBlank { "尚未运行" }
-                        val color = when {
-                            status.contains("失败") || status.contains("异常") -> WBColors.error()
-                            status.contains("失效") || status.contains("过期") -> WBColors.warn()
-                            status.contains("成功") || status.contains("已签") -> WBColors.success()
-                            else -> WBColors.textSecondary()
-                        }
-                        Chip(status.replace("\n", " ").take(28), color)
                         acc.balance?.let { Chip("剩余 $it", WBColors.accent()) }
                         acc.streakDays?.let { Chip("连续 $it 天", WBColors.textSecondary()) }
                     }
