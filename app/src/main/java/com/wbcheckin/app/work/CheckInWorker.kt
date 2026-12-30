@@ -1,36 +1,62 @@
 package com.wbcheckin.app.work
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.wbcheckin.app.data.AccountStore
 import com.wbcheckin.app.net.CheckInRunner
 import com.wbcheckin.app.prefs.Settings
-import java.util.Calendar
-import java.util.concurrent.TimeUnit
 
-/** 每日定时签到的后台任务。 */
+/**
+ * 到点执行的每日签到（闹钟触发后入队的即时任务）。
+ * 跑完立刻把明天的闹钟排上，闹钟链自己续下去，不依赖 WorkManager 的周期精度。
+ */
 class CheckInWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
         val settings = Settings(applicationContext)
+        if (!settings.autoEnabled) return Result.success()
         CheckInRunner.run(
             context = applicationContext,
             travel = settings.travelEnabled,
             notify = settings.notifyEnabled
         )
+        settings.lastAutoCheckinAt = System.currentTimeMillis()
+        settings.lastAutoCheckinDate = today()
+        // 自续：排下一次闹钟（无论成功失败都要排，否则链就断了）
+        Scheduler.scheduleDaily(applicationContext)
         return Result.success()
     }
 }
 
-/** 到点自动领奖的后台任务（自续链：领完再派，run 内会定下一次）。 */
-class TravelClaimWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+/**
+ * 签到兜底巡检（每 6 小时）：只在「今天已过设定时刻、但今天还没成功跑过」时才真正签到。
+ * 闹钟在 Doze、省电策略、被系统掐掉等情况下失效时，靠它把当天的签到补上。
+ */
+class DailyCatchupWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val settings = Settings(applicationContext)
+        if (!settings.autoEnabled) return Result.success()
+        if (!settings.passedToday()) return Result.success()
+        if (settings.lastAutoCheckinDate == today()) return Result.success()
+        CheckInRunner.run(
+            context = applicationContext,
+            travel = settings.travelEnabled,
+            notify = settings.notifyEnabled
+        )
+        settings.lastAutoCheckinAt = System.currentTimeMillis()
+        settings.lastAutoCheckinDate = today()
+        Scheduler.scheduleDaily(applicationContext)
+        return Result.success()
+    }
+}
+
+/**
+ * 小猫到站后领奖（闹钟触发后入队的即时任务）。
+ * 领完 run 内会再派遣并排出下一个闹钟，形成"到达即领、领完再派"的自续链。
+ */
+class TravelTickWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
         val settings = Settings(applicationContext)
@@ -41,74 +67,45 @@ class TravelClaimWorker(appContext: Context, params: WorkerParameters) : Corouti
             travel = true,
             notify = settings.notifyEnabled
         )
+        settings.lastTravelSweepAt = System.currentTimeMillis()
         return Result.success()
     }
 }
 
-/** 每日定时任务调度（WorkManager，进程/重启后自动恢复）。 */
-object Scheduler {
+/**
+ * 旅行兜底巡检（每 15 分钟）。被唤醒后先看本地状态判断要不要真发请求：
+ *   - 有猫已到站、或快到站 → 立刻查（正常走闹钟时这里基本是空转）
+ *   - 否则最多每小时联网确认一次，避免一天几十次无意义请求
+ */
+class TravelWatchWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
-    private const val WORK_NAME = "wb_daily_checkin"
-    private const val TRAVEL_WORK = "wb_travel_claim"
+    override suspend fun doWork(): Result {
+        val settings = Settings(applicationContext)
+        if (!settings.travelEnabled) return Result.success()
 
-    fun schedule(context: Context) {
-        val s = Settings(context)
-        if (!s.autoEnabled) {
-            cancel(context)
-            return
+        val accounts = AccountStore(applicationContext).loadAll().filter { it.enabled }
+        if (accounts.isEmpty()) return Result.success()
+
+        val now = System.currentTimeMillis()
+        val urgent = accounts.any { a ->
+            val eta = a.travelEtaAt
+            a.travelState == "arrived" ||
+                (a.travelState == "traveling" && eta != null && now >= eta - 60_000L)
         }
-        val request = PeriodicWorkRequestBuilder<CheckInWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(delayToNext(s.hour, s.minute), TimeUnit.MILLISECONDS)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
-    }
-
-    fun cancel(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-    }
-
-    /**
-     * 定时自动领奖（自续链）：小猫到达时刻自动唤醒执行领奖+再派遣，
-     * 执行完由 CheckInRunner 根据新的到达时间链上下一次。wsc/tr-1222a
-     */
-    fun scheduleTravelClaim(context: Context, arriveInMs: Long) {
-        // 提前 30 秒唤醒；万一早到就原地等待下次链。上限 24h 兼容异常值
-        val delay = (arriveInMs - 30_000L).coerceIn(60_000L, 24 * 3600_000L)
-        val request = OneTimeWorkRequestBuilder<TravelClaimWorker>()
-            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
-            .build()
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(TRAVEL_WORK, ExistingWorkPolicy.REPLACE, request)
-    }
-
-    /** 停止自动领奖链（关闭旅行自动化时调用）。 */
-    fun cancelTravelChain(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(TRAVEL_WORK)
-    }
-
-    /** 距下一次「hour:minute」的毫秒数（至少 1 分钟后）。 */
-    private fun delayToNext(hour: Int, minute: Int): Long {
-        val now = Calendar.getInstance()
-        val next = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        if (!urgent && now - settings.lastTravelSweepAt < 60 * 60 * 1000L) {
+            return Result.success()
         }
-        if (next.timeInMillis <= now.timeInMillis) {
-            next.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return (next.timeInMillis - now.timeInMillis).coerceAtLeast(60_000L)
+
+        CheckInRunner.run(
+            context = applicationContext,
+            travelOnly = true,
+            travel = true,
+            notify = settings.notifyEnabled
+        )
+        settings.lastTravelSweepAt = System.currentTimeMillis()
+        return Result.success()
     }
 }
+
+internal fun today(): String =
+    java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())

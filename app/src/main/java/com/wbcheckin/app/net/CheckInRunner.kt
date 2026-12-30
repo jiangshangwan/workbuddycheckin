@@ -18,7 +18,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 签到执行器：MainActivity（手动）与 CheckInWorker（定时）共用同一套逻辑，
+ * 签到执行器：MainActivity（手动）与各种 Worker（定时）共用同一套逻辑，
  * 不存在两套代码走偏。
  */
 object CheckInRunner {
@@ -47,51 +47,89 @@ object CheckInRunner {
         if (targets.isEmpty()) return@withContext "没有可运行的启用账号"
 
         val semaphore = Semaphore(MAX_CONCURRENCY)
-        val results: List<Pair<Account, Long?>> = coroutineScope {
+        val results: List<Sample> = coroutineScope {
             targets.map { acc ->
                 async {
                     semaphore.withPermit {
                         val (msg, nextMs) = runOne(context, acc, travel, travelOnly, checkOnly)
-                        if (!checkOnly) {
+                        // 只派小猫时不覆盖签到结果：否则「我的」页的签到状态会被旅行文案冲掉，
+                        // 看起来像"今天没签到"
+                        if (!checkOnly && !travelOnly) {
                             acc.lastResult = msg
                             acc.lastRunAt = System.currentTimeMillis()
                         }
-                        acc to nextMs
+                        Sample(acc, msg, nextMs)
                     }
                 }
             }.awaitAll()
         }
         // 顺序回写，避免并发写配置丢数据
-        store.saveResults(results.map { it.first })
+        store.saveResults(results.map { it.account })
 
-        // 自续链：有在途小猫时定时到点自动领奖（领完 runOne 会再派遣，继续链）
-        val nextMs = results.mapNotNull { it.second }.minOrNull()
-        if (travel && !checkOnly && nextMs != null) {
+        // 自续链：有在途小猫时到点自动领奖（领完 runOne 会再派遣，继续链）。
+        // 手动刷新（checkOnly）也要重排——刷新往往拿到的是最新的到达时间，不排就会沿用旧闹钟。
+        val nextMs = results.mapNotNull { it.nextMs }.minOrNull()
+        if (travel) {
             com.wbcheckin.app.work.Scheduler.scheduleTravelClaim(context, nextMs)
         }
 
-        val okCount = results.count {
-            !it.first.lastResult.contains("失败") && !it.first.lastResult.contains("失效")
+        // 今天真正跑过一次签到就记账，6 小时兜底巡检据此判断要不要补跑
+        if (!checkOnly && !travelOnly) {
+            Settings(context).apply {
+                lastAutoCheckinDate = com.wbcheckin.app.work.today()
+                lastAutoCheckinAt = System.currentTimeMillis()
+            }
         }
+
+        val okCount = results.count { !it.msg.contains("失败") && !it.msg.contains("失效") }
         val failCount = results.size - okCount
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val summary = buildString {
+        val summary = if (travelOnly) {
+            "派小猫巡检 ${results.size} 个账号"
+        } else buildString {
             append("共 ${results.size} 个账号：成功 $okCount")
             if (failCount > 0) append("，失败 $failCount")
         }
-        val detail = results.joinToString("\n") { "${it.first.label.ifBlank { it.first.domain }}：${it.first.lastResult}" }
+        val detail = if (travelOnly) {
+            results.joinToString("\n") { "${label(it.account)}：${describeTravel(it.account)}" }
+        } else {
+            results.joinToString("\n") { "${label(it.account)}：${it.msg}" }
+        }
 
         // 数据同步（checkOnly）不写日志、不打扰；真正的运行才记账
         if (!checkOnly) {
             LogStore(context).append("[$timeStr] $summary", detail)
 
             if (notify) {
-                val title = if (failCount > 0) "WorkBuddy 签到：$failCount 个账号失败"
-                else "WorkBuddy 签到完成"
+                val title = when {
+                    travelOnly -> if (results.any { it.msg.contains("已领取") }) {
+                        "派小猫：已自动领取到站奖励"
+                    } else {
+                        "派小猫：状态已同步"
+                    }
+                    failCount > 0 -> "WorkBuddy 签到：$failCount 个账号失败"
+                    else -> "WorkBuddy 签到完成"
+                }
                 Notifier.notify(context, title, detail)
             }
         }
         summary
+    }
+
+    private data class Sample(val account: Account, val msg: String, val nextMs: Long?)
+
+    private fun label(acc: Account): String = acc.label.ifBlank { acc.domain }
+
+    /** 旅行结果的简短描述（用回写后的账号字段，比原始 message 更适合列表展示）。 */
+    private fun describeTravel(acc: Account): String {
+        val state = when (acc.travelState) {
+            "traveling" -> "旅行中"
+            "arrived" -> "待领取"
+            "idle" -> if (acc.travelDailyLimited) "空闲(今日已派满)" else "空闲(可派遣)"
+            else -> "未同步"
+        }
+        val loc = acc.travelLocation?.takeIf { it.isNotBlank() }?.let { " @ $it" } ?: ""
+        return "$state$loc"
     }
 
     private fun runOne(
@@ -131,6 +169,10 @@ object CheckInRunner {
                 acc.travelEtaAt = t.etaAt
                 acc.travelDailyLimited = t.dailyLimited
                 acc.travelUpdatedAt = System.currentTimeMillis()
+            }
+            // 领到奖励后立刻刷新余额，否则看板上"剩余可用积分"不动，用户会以为没领到
+            if (t.claimed && !checkOnly) {
+                WorkBuddyClient.queryResourceBalance(acc)?.let { acc.balance = it }
             }
         }
         return parts.joinToString("；") to nextMs
