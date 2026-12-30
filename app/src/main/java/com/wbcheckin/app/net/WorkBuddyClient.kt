@@ -55,7 +55,9 @@ object WorkBuddyClient {
         /** 预计到达的本地毫秒时间戳（traveling 时非空，给看板倒计时用） */
         val etaAt: Long? = null,
         /** 今日派遣次数是否已达上限（state=idle 时用来区分「可派」和「已派满」） */
-        val dailyLimited: Boolean = false
+        val dailyLimited: Boolean = false,
+        /** 本次是否真的领到了到站奖励（用于触发余额刷新和通知文案） */
+        val claimed: Boolean = false
     )
 
     private data class ApiResponse(val httpCode: Int, val json: JSONObject?)
@@ -449,12 +451,15 @@ object WorkBuddyClient {
     /** 派小猫闭环：先领奖、后派遣。派遣前必查 daily_limit_reached，达上限一个写请求都不发。 */
     fun travelAuto(account: Account, readOnly: Boolean = false): TravelResult {
         val logs = mutableListOf<String>()
+        var claimed = false
 
         var status = travelStatus(account)
             ?: return TravelResult("查询旅行状态失败，请检查网络或凭证")
 
         if (!readOnly && status.optString("state") == "arrived") {
-            logs.add(travelClaim(account))
+            val (msg, ok) = travelClaim(account)
+            claimed = ok
+            logs.add(msg)
             val fresh = travelStatus(account)
             if (fresh != null) status = fresh
         }
@@ -503,22 +508,24 @@ object WorkBuddyClient {
             nextArriveMs = nextArriveMs,
             location = locName.ifBlank { null },
             etaAt = nextArriveMs?.let { System.currentTimeMillis() + it },
-            dailyLimited = dailyLimited
+            dailyLimited = dailyLimited,
+            claimed = claimed
         )
     }
 
-    private fun travelClaim(account: Account): String {
+    /** 领取到站奖励，返回（文案, 是否真的领到）。 */
+    private fun travelClaim(account: Account): Pair<String, Boolean> {
         return try {
             val r = call(TRAVEL_BASE, TRAVEL_CLAIM_PATH, account.token, cookie = account.sessionCookie)
             val b = r.json
             if (r.httpCode == 200 && b?.optInt("code", -1) == 0) {
                 val credit = b.optJSONObject("data")?.opt("reward_credit")
-                "已领取旅行奖励 +${credit ?: "?"} 积分"
+                "已领取旅行奖励 +${credit ?: "?"} 积分" to true
             } else {
-                "领取旅行奖励失败：${b?.optString("msg") ?: "HTTP ${r.httpCode}"}"
+                "领取旅行奖励失败：${b?.optString("msg") ?: "HTTP ${r.httpCode}"}" to false
             }
         } catch (e: Exception) {
-            "领取旅行奖励异常：${e.message ?: "未知错误"}"
+            "领取旅行奖励异常：${e.message ?: "未知错误"}" to false
         }
     }
 
