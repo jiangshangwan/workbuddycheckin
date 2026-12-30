@@ -1,5 +1,12 @@
 package com.wbcheckin.app.ui
 
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,17 +25,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wbcheckin.app.data.Account
+import com.wbcheckin.app.data.AccountStore
+import com.wbcheckin.app.prefs.Settings
 import com.wbcheckin.app.util.JwtUtil
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Text
 
 /** 我的：账号管理 + 定时设置 + 关于。 */
@@ -174,7 +188,7 @@ fun MeScreen(
             Column {
                 SettingRow(
                     title = "每日自动签到",
-                    summary = "到点自动执行，App 未打开也会运行",
+                    summary = "闹钟准点唤醒，错过的当天自动补跑",
                     checked = autoEnabled,
                     onCheckedChange = onToggleAuto
                 )
@@ -183,7 +197,7 @@ fun MeScreen(
                 SettingDivider()
                 SettingRow(
                     title = "自动派小猫旅行",
-                    summary = "到点自动领奖、循环派遣",
+                    summary = "到站即自动领取奖励并继续派遣",
                     checked = travelEnabled,
                     onCheckedChange = onToggleTravel
                 )
@@ -194,6 +208,10 @@ fun MeScreen(
                     checked = notifyEnabled,
                     onCheckedChange = onToggleNotify
                 )
+                SettingDivider()
+                ScheduleFooter(autoEnabled = autoEnabled, travelEnabled = travelEnabled)
+                SettingDivider()
+                BackgroundPermissionRow()
             }
         }
 
@@ -337,3 +355,144 @@ private fun LinkText(text: String, onClick: () -> Unit) {
         fontSize = 13.sp
     )
 }
+
+// ---------------- 定时任务的可观测状态 + 后台权限 ----------------
+
+/**
+ * 把"上次什么时候真正跑了、下次什么时候会醒"摊开给用户看。
+ * 自动任务最大的坑是"看起来没跑"，有时间戳才能判断到底是没跑还是跑了没效果。
+ */
+@Composable
+private fun ScheduleFooter(autoEnabled: Boolean, travelEnabled: Boolean) {
+    val ctx = LocalContext.current
+    val s = remember { Settings(ctx.applicationContext) }
+    val accounts = remember { AccountStore(ctx.applicationContext).loadAll() }
+
+    val lastAt = s.lastAutoCheckinAt
+    val nextAt = s.nextDailyWakeAt
+    val eta = accounts
+        .filter { it.enabled && it.travelState == "traveling" }
+        .mapNotNull { it.travelEtaAt }
+        .minOrNull()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+    ) {
+        Text13(
+            text = when {
+                !autoEnabled -> "自动签到已关闭"
+                lastAt <= 0L -> "上次自动签到：暂无记录（到点跑过一次后显示在这里）"
+                else -> "上次自动签到 ${fmtDateTime(lastAt)} · 下次 ${fmtDateTime(nextAt)}"
+            }
+        )
+        Text13(
+            text = when {
+                !travelEnabled -> "自动派小猫已关闭"
+                eta == null -> "暂无在途小猫，出发后会在这里显示到站时间"
+                else -> "小猫预计 ${fmtClock(eta)} 到站，到站后自动领取奖励"
+            },
+            modifier = Modifier.padding(top = 4.dp)
+        )
+    }
+}
+
+/** 后台运行权限：精确闹钟 + 电池优化白名单，缺一个都可能导致定时任务被系统掐掉。 */
+@Composable
+private fun BackgroundPermissionRow() {
+    val ctx = LocalContext.current
+    val batteryOk = remember { isBatteryUnrestricted(ctx) }
+    val exactOk = remember { canExactAlarm(ctx) }
+    val ok = batteryOk && exactOk
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+            .clickable { openBackgroundSettings(ctx, batteryOk, exactOk) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            BodyText("后台运行权限")
+            Text13(
+                text = when {
+                    ok -> "精确闹钟已允许，电池优化已忽略"
+                    !exactOk && !batteryOk -> "精确闹钟未允许、电池优化未忽略，点此授权"
+                    !exactOk -> "精确闹钟未允许，点此授权"
+                    else -> "电池优化未忽略，点此授权"
+                },
+                modifier = Modifier.padding(top = 2.dp),
+                color = if (ok) WBColors.textSecondary() else WBColors.warn()
+            )
+        }
+        Text(
+            text = if (ok) "已就绪" else "去设置",
+            color = if (ok) WBColors.textSecondary() else WBColors.accent(),
+            fontSize = 14.sp
+        )
+    }
+}
+
+private fun isBatteryUnrestricted(ctx: Context): Boolean {
+    val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return pm.isIgnoringBatteryOptimizations(ctx.packageName)
+}
+
+private fun canExactAlarm(ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+    val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+    return am.canScheduleExactAlarms()
+}
+
+/** 按"谁没授权就先修谁"的顺序跳系统设置，最后兜底到应用详情页（小米的自启动管理在这里面）。 */
+private fun openBackgroundSettings(ctx: Context, batteryOk: Boolean, exactOk: Boolean) {
+    val pkg = ctx.packageName
+    val targets = mutableListOf<Intent>()
+    if (!batteryOk) {
+        targets.add(
+            Intent(
+                AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$pkg")
+            )
+        )
+    }
+    if (!exactOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        targets.add(
+            Intent(
+                AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:$pkg")
+            )
+        )
+    }
+    targets.add(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+    // 小米/红米的自启动管理页（存在就优先于应用详情页）
+    targets.add(
+        (targets.size - 1).coerceAtLeast(0),
+        Intent().setComponent(
+            android.content.ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            )
+        )
+    )
+    for (intent in targets) {
+        try {
+            ctx.startActivity(intent)
+            return
+        } catch (_: Throwable) {
+            try {
+                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (_: Throwable) {
+                // 换下一个候选
+            }
+        }
+    }
+}
+
+private fun fmtDateTime(ms: Long): String =
+    if (ms <= 0L) "—" else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+
+private fun fmtClock(ms: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
