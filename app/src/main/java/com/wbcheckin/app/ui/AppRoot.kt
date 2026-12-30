@@ -121,18 +121,18 @@ fun AppRoot() {
                             onOpenLogs = { overlay = Overlay.Logs },
                             onToggleAuto = { on ->
                                 settings.autoEnabled = on
-                                Scheduler.schedule(context)
+                                Scheduler.reconcile(context)
                                 refreshTick++
                             },
                             onSetTime = { h, m ->
                                 settings.hour = h
                                 settings.minute = m
-                                Scheduler.schedule(context)
+                                Scheduler.reconcile(context)
                                 refreshTick++
                             },
                             onToggleTravel = { on ->
                                 settings.travelEnabled = on
-                                if (!on) Scheduler.cancelTravelChain(context)
+                                Scheduler.reconcile(context)
                                 refreshTick++
                             },
                             onToggleNotify = { on ->
